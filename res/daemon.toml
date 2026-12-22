@@ -1,0 +1,13 @@
+# Embedded daemon configuration. Copy to /etc/tily/daemon.toml to customise it.
+
+# Use "current", "unmanaged", or { number = 1 }.
+# The --vt command-line option overrides this setting.
+vt = "current"
+
+[greeter]
+# System account used to run the login screen.
+user = "greeter"
+
+[session]
+# PAM service used to authenticate users and manage their sessions.
+service_name = "login"

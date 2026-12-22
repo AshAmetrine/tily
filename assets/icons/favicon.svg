@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"
+     viewBox="0 0 16 16" role="img" aria-label="Tily">
+  <rect width="16" height="16" rx="3" fill="#172033"/>
+  <path fill="#EEF4FF" transform="translate(2.6 0.8) scale(1.2)"
+        d="M2 1h2v3h3v2H4v3h3v2H3v-1H2V6H0V4h2z"/>
+  <path fill="#B9A4FF" d="M12 1l.8 2.2L15 4l-2.2.8L12 7l-.8-2.2L9 4l2.2-.8z"/>
+</svg>

@@ -1,0 +1,71 @@
+name: docs
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: "0.17.0"
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install EmmyLua doc CLI
+        working-directory: ${{ runner.temp }}
+        env:
+          EMMYLUA_VERSION: "0.25.1"
+          EMMYLUA_SHA256: 4cbc1f22aab7af9d1ae6b6f2a46f1dcbbf7dc304f7d789badcd9c11a73b06966
+        run: |
+          curl -fsSL --retry 3 -o emmylua.tar.gz \
+            "https://github.com/EmmyLuaLs/emmylua-analyzer-rust/releases/download/${EMMYLUA_VERSION}/emmylua_doc_cli-linux-musl.tar.gz"
+          echo "$EMMYLUA_SHA256  emmylua.tar.gz" | sha256sum -c
+          mkdir -p emmylua
+          tar -xzf emmylua.tar.gz -C emmylua ./emmylua_doc_cli
+          echo "$PWD/emmylua" >> "$GITHUB_PATH"
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+
+      - name: Build Lua API reference
+        run: zig build lua-reference --prefix "$RUNNER_TEMP/tily-docs"
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ runner.temp }}/tily-docs/lua-api
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

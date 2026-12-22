@@ -1,0 +1,14 @@
+[Unit]
+Description=Tily Display Manager
+# Keep the getty unit in sync with --vt below.
+After=systemd-user-sessions.service getty@tty1.service
+Conflicts=getty@tty1.service
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/tily --vt 1
+Restart=on-failure
+RestartSec=1s
+
+[Install]
+Alias=display-manager.service

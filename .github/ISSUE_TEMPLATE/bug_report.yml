@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a bug in Tily
+labels: ["bug"]
+
+body:
+  - type: textarea
+    attributes:
+      label: Description
+      description: Describe the bug and what you expected to happen.
+    validations:
+      required: true
+
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+
+  - type: textarea
+    attributes:
+      label: Tily version
+      description: Output of `tily --version`.
+    validations:
+      required: true
+
+  - type: input
+    attributes:
+      label: Operating system
+    validations:
+      required: true
+
+  - type: textarea
+    attributes:
+      label: Additional information
+      description: Include any relevant configuration, logs or screenshots.

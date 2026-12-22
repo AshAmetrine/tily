@@ -1,0 +1,23 @@
+#!/bin/sh
+
+# PROVIDE: tily
+# REQUIRE: LOGIN cleanvar syscons
+# KEYWORD: nojail shutdown
+
+. /etc/rc.subr
+
+name="tily"
+rcvar=tily_enable
+desc="Tily Display Manager"
+
+load_rc_config "${name}"
+
+: "${tily_enable:=NO}"
+: "${tily_vt:=9}"
+
+command="/usr/sbin/daemon"
+procname="/usr/local/bin/${name}"
+pidfile="/var/run/${name}.pid"
+command_args="-f -p ${pidfile} ${procname} --vt ${tily_vt}"
+
+run_rc_command "$1"

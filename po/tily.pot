@@ -1,0 +1,97 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR Ash Ametrine
+# This file is distributed under the same license as the tily package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: tily\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-21 00:23+0000\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=CHARSET\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
+
+#. TRANSLATORS: Status while waiting for the daemon to accept a session launch.
+#: src/Login.zig:94
+msgid "Starting session..."
+msgstr ""
+
+#. TRANSLATORS: %1$s is the username and %2$u is the number of seconds.
+#: src/Login.zig:102
+#, c-format
+msgid "Signing in as %1$s in %2$u second"
+msgid_plural "Signing in as %1$s in %2$u seconds"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/Login.zig:112
+msgid "Press any key to cancel"
+msgstr ""
+
+#: src/Login.zig:186
+msgid "No sessions available"
+msgstr ""
+
+#: src/Login.zig:257
+msgid "Authentication failed"
+msgstr ""
+
+#: src/Login.zig:274 src/Login.zig:280 src/Login.zig:285
+msgid "Login failed"
+msgstr ""
+
+#: src/Login.zig:278
+msgid "Session rejected. Press Enter to retry."
+msgstr ""
+
+#: src/Login.zig:336
+msgid "Login request is too long"
+msgstr ""
+
+#: src/Login.zig:350
+msgid "Lost connection to the login daemon"
+msgstr ""
+
+#. TRANSLATORS: Session that opens the user's login shell.
+#: src/LoginBox.zig:51
+msgid "Shell"
+msgstr ""
+
+#. TRANSLATORS: Session type label for shell and other terminal sessions.
+#: src/LoginBox.zig:63
+msgid "Other"
+msgstr ""
+
+#. TRANSLATORS: Label for the username field.
+#: src/LoginBox.zig:467
+msgid "User"
+msgstr ""
+
+#. TRANSLATORS: Picker entry that opens a field for typing a username.
+#: src/LoginBox.zig:523
+msgid "Other..."
+msgstr ""
+
+#: src/main.zig:189
+msgid "Password: "
+msgstr ""
+
+#. TRANSLATORS: The preview password is appended after this label.
+#: src/main.zig:288
+msgid "Preview password: "
+msgstr ""
+
+#: src/main.zig:300
+msgid "Unable to list sessions"
+msgstr ""
+
+#: src/main.zig:594
+msgid "Unable to list users"
+msgstr ""

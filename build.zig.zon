@@ -1,0 +1,42 @@
+.{
+    .name = .tily,
+    .version = "0.1.0",
+    .fingerprint = 0x628ef54bcc2001aa,
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        .zgsld = .{
+            .url = "git+https://github.com/AshAmetrine/zgsld?ref=main#b9870637d5454ddff6bc056f6cdbf92eedebdf23",
+            .hash = "zgsld-0.2.0-Q_79amcoBADcy6EuLIrnHTGV70C8gNu1J2GmNqDNp2mM",
+        },
+        .toml = .{
+            .url = "https://github.com/sam701/zig-toml/archive/9a208ed4793f7eed243194aa8e189265dd9e8f74.tar.gz",
+            .hash = "toml-0.3.0-bV14BZeoAQAoEGgc6JzRDesbSETw5kcVEABQdwZzha8J",
+            .lazy = true,
+        },
+        .translate_c = .{
+            .url = "git+https://codeberg.org/ziglang/translate-c?ref=2.0.1#4f5ad374e50d1a98d3da79fa5d3bda9949103bf7",
+            .hash = "translate_c-2.0.1-Q_BUWmpOBwCIhy--up1q6cl3OlIQE86iJU8R-bZ01aPj",
+        },
+        .zlua = .{
+            .url = "git+https://github.com/natecraddock/ziglua#89b445c92113170c4ca2ff16b256cd24f300c743",
+            .hash = "zlua-0.1.0-hGRpC1yrBQD9E43yOh9oeuNDrmg2hQwCD_3GmJdI1bCn",
+        },
+        .clap = .{
+            .url = "git+https://github.com/Hejsil/zig-clap?ref=0.13.0#16536116d63546662a96e7b8d6111334704206dc",
+            .hash = "clap-0.13.0-oBajB4XpAQDFFwkiIozDJLhwuw9fNbXmKCDt9auWzzWr",
+        },
+        .termbox2_zig = .{
+            .url = "git+https://github.com/ashametrine/termbox2-zig#e189466ad3f6ea2707768c9201861929ae6f29de",
+            .hash = "termbox2_zig-0.2.0-f-wUkHBrAACooUnAQHnmSR2jnDxtWnI3fDa_Q8i2BfJB",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "lua",
+        "tools",
+        "man",
+        "po",
+    },
+}

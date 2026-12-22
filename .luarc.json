@@ -1,0 +1,5 @@
+{
+  "runtime.version": "LuaJIT",
+  "workspace.library": ["./zig-out/share/tily/meta"],
+  "workspace.ignoreDir": [".zig-cache", "zig-pkg"]
+}
