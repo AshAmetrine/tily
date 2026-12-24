@@ -421,7 +421,9 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
             refresh = true;
         }
         lua_runtime.syncEditor(&login_box);
-        const scene: Animation.Scene = .{ .collision = ui.collisions.items };
+        const scene: Animation.Scene = .{
+            .collision = if (ui.hidden) &.{} else ui.collisions.items,
+        };
 
         if (can_render and animations.isRunning() and now_ms >= next_tick_ms) {
             if (!try animations.update(lua_runtime.lua, &lua_context, &anim, scene, now_ms)) {
