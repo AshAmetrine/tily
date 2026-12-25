@@ -4,11 +4,6 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-    zig-overlay = {
-      url = "github:mitchellh/zig-overlay";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
     zig2nix = {
       url = "github:Cloudef/zig2nix/a3aaa994170c632615e72d4e955fc212c04b3a93";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -29,7 +24,6 @@
     {
       self,
       nixpkgs,
-      zig-overlay,
       zig2nix,
       zls-flake,
       treefmt-nix,
@@ -37,14 +31,20 @@
     }:
     let
       inherit (nixpkgs) lib;
-      systems = builtins.attrNames zig-overlay.packages;
+      systems = builtins.attrNames zig2nix.packages;
       forAllSystems = lib.genAttrs systems;
       forLinuxSystems = lib.genAttrs (lib.filter (lib.hasSuffix "-linux") systems);
-      zigFor = system: zig-overlay.packages.${system}."0.17.0";
+      zigEnv =
+        system:
+        zig2nix.outputs.zig-env.${system} {
+          inherit nixpkgs;
+          zig = zig2nix.packages.${system}.zig-0_17_0;
+          zls = zls-flake.packages.${system}.zls;
+        };
       treefmtFor =
         system:
         treefmt-nix.lib.evalModule (import nixpkgs { inherit system; }) (
-          import ./nix/treefmt.nix { zig = zigFor system; }
+          import ./nix/treefmt.nix { inherit (zigEnv system) zig; }
         );
     in
     {
@@ -52,12 +52,7 @@
         system:
         let
           pkgs = import nixpkgs { inherit system; };
-          zigEnv = zig2nix.outputs.zig-env.${system} {
-            inherit nixpkgs;
-            zig = zig2nix.packages.${system}.zig-0_17_0;
-            zls = zls-flake.packages.${system}.zls;
-          };
-          tily = pkgs.callPackage ./nix/package.nix { zigPackage = zigEnv.package; };
+          tily = pkgs.callPackage ./nix/package.nix { zigPackage = (zigEnv system).package; };
         in
         {
           inherit tily;
@@ -77,23 +72,18 @@
         system:
         let
           pkgs = import nixpkgs { inherit system; };
-
-          zig = zigFor system;
-          zls = zls-flake.packages.${system}.zls;
         in
         {
-          default = pkgs.mkShell {
+          default = (zigEnv system).mkShell {
             name = "tily-devshell";
-            packages = [
-              zig
-              zls
-              pkgs.linux-pam
-              pkgs.gettext
-              pkgs.scdoc
-              pkgs.emmylua-ls
-              pkgs.emmylua-doc-cli
-              pkgs.python3
-              pkgs.uv
+            nativeBuildInputs = with pkgs; [
+              linux-pam
+              gettext
+              scdoc
+              emmylua-ls
+              emmylua-doc-cli
+              python3
+              uv
             ];
           };
         }
