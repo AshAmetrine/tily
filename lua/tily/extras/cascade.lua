@@ -31,9 +31,8 @@ function M.setup(opts)
     assert(attempts >= 1 and attempts % 1 == 0, "attempts must be a positive integer")
     assert(wait_ms >= 0 and wait_ms < math.huge, "wait_ms must be finite and non-negative")
 
-    local name = "cascade"
     local rows, resume_at
-    ---@type string?
+    ---@type tily.animation.Handle?
     local previous
     local was_paused = false
 
@@ -43,7 +42,7 @@ function M.setup(opts)
         rows, resume_at = nil, nil
     end
 
-    tily.animation.register(name, {
+    local cascade = tily.animation.register(nil, {
         update = function(_, elapsed_ms)
             if not rows then return end
             if not resume_at and fall(rows) then return end
@@ -61,7 +60,7 @@ function M.setup(opts)
                 end
             end
         end,
-    }, { cycle = false })
+    })
 
     tily.login.on_failure(function(count, snapshot)
         if count % attempts ~= 0 then return end
@@ -69,8 +68,8 @@ function M.setup(opts)
         if not frame then return end
         previous = tily.animation.get()
         was_paused = tily.animation.is_paused()
-        tily.animation.select(name)
-        if not tily.animation.focus(name, { exclusive = true }) then
+        tily.animation.select(cascade)
+        if not tily.animation.focus(cascade, { exclusive = true }) then
             restore()
             return
         end

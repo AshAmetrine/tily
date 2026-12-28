@@ -1,5 +1,6 @@
 const std = @import("std");
 const zlua = @import("zlua");
+const Handle = @import("animation.zig").Handle;
 const Animation = @import("../Animation.zig");
 const Rect = @import("../terminal.zig").Rect;
 const Context = @import("Context.zig");
@@ -36,7 +37,7 @@ pub const scope: Scope = .{ .exports = &.{
 pub const Action = enum { start, cancel };
 
 const Presentation = struct {
-    animation: ?usize,
+    animation: ?*Handle,
     paused: bool,
     hidden: bool,
     exclusive_keymap: ?usize,

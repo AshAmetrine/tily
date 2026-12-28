@@ -11,6 +11,11 @@ Tily includes five built-in animations:
 
 .. lua:autofunction:: tily.animation.get
 
+.. lua:autoclass:: tily.animation.Handle
+   :members:
+
+.. lua:autofunction:: tily.animation.list
+
 .. lua:autofunction:: tily.animation.next
 
 .. lua:autofunction:: tily.animation.prev
@@ -50,12 +55,28 @@ Selecting a different animation clears the pause.
 
 .. lua:autofunction:: tily.animation.register
 
-You can combine multiple animations under a single name:
+.. code-block:: lua
+
+   local animation = tily.animation
+   local night_rain = animation.register("Night Rain", { "stars", "rain" })
+   animation.select("Night Rain")
+   assert(animation.get() == night_rain)
+
+Anonymous animations are excluded from ``list()``, ``next()`` and ``prev()``.
 
 .. code-block:: lua
 
-   tily.animation.register("Night Rain", { "stars", "rain" })
-   tily.animation.select("Night Rain")
+   local animation = tily.animation
+   local effect = animation.register(nil, { "stars", "snow" })
+
+   tily.keymap.set("F5", function()
+       local previous = animation.get()
+       if previous == effect then return end
+       animation.select(effect)
+       tily.timer.once(5000, function()
+           if animation.get() == effect then animation.select(previous) end
+       end)
+   end)
 
 .. lua:autoalias:: tily.animation.Entry
 

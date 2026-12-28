@@ -60,7 +60,6 @@ pub const Runtime = struct {
         self.context.timers.deinit();
         self.context.keymaps.deinit();
         self.context.ui.deinit();
-        self.context.animations.deinit();
         self.context.battery.deinit();
     }
 
@@ -83,6 +82,7 @@ pub const Runtime = struct {
             null;
         defer if (config_path) |p| allocator.free(p);
 
+        try self.context.animations.registerBuiltins(self.lua, allocator);
         self.context.startup = .{ .allocator = allocator };
         defer self.context.startup = null;
 

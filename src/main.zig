@@ -257,7 +257,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
     });
     defer anim.deinit();
     const animations = &lua_context.animations;
-    try animations.prepare(&anim, animations.selected);
+    if (animations.selected) |handle| try handle.prepare(&anim);
 
     var sessions: ?zgsld.ipc.SessionList = null;
     defer if (sessions) |*list| list.deinit();

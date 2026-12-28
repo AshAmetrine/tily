@@ -12,7 +12,6 @@ const stack = @import("stack.zig");
 
 const Lua = zlua.Lua;
 const log = std.log.scoped(.lua_animation);
-const modes = std.enums.values(Animation.Type);
 
 pub const scope: Scope = .{
     .exports = &.{
@@ -21,31 +20,39 @@ pub const scope: Scope = .{
             .callback = .withContext(register),
             .signature = .{ .function = .{
                 .params = &.{
-                    .{ .name = "name", .type = "string" },
+                    .{ .name = "name", .type = "string?" },
                     .{
                         .name = "definition",
                         .type = "tily.animation.Definition|tily.animation.Entry[]",
                     },
-                    .{ .name = "opts", .type = "{ cycle?: boolean }", .optional = true },
                 },
+                .returns = &.{"tily.animation.Handle"},
             } },
-            .doc = "Registers a custom animation or combination.",
+            .doc = "Registers an animation or combination. " ++
+                "Pass ``nil`` as the name for an anonymous animation.",
         },
         .{
             .name = "select",
             .callback = .withContext(select),
             .signature = .{ .function = .{
-                .params = &.{.{ .name = "anim", .type = "string?" }},
+                .params = &.{.{ .name = "anim", .type = "string|tily.animation.Handle|nil" }},
             } },
-            .doc = "Selects an animation. Pass ``nil`` to disable animations.",
+            .doc = "Selects an animation directly or by name. " ++
+                "Pass ``nil`` to disable animations.",
         },
         .{
             .name = "get",
             .callback = .withContext(get),
             .signature = .{ .function = .{
-                .returns = &.{"string?"},
+                .returns = &.{"tily.animation.Handle?"},
             } },
-            .doc = "Returns the selected animation or combination name, or ``nil`` if disabled.",
+            .doc = "Returns the selected animation, or ``nil`` if disabled.",
+        },
+        .{
+            .name = "list",
+            .callback = .withContext(list),
+            .signature = .{ .function = .{ .returns = &.{"string[]"} } },
+            .doc = "Returns the names of registered animations.",
         },
         .{
             .name = "pause",
@@ -76,7 +83,7 @@ pub const scope: Scope = .{
             .callback = .withContext(focus),
             .signature = .{ .function = .{
                 .params = &.{
-                    .{ .name = "name", .type = "string?" },
+                    .{ .name = "anim", .type = "string|tily.animation.Handle|nil" },
                     .{ .name = "opts", .type = "{ exclusive?: boolean }", .optional = true },
                 },
                 .returns = &.{"boolean"},
@@ -92,6 +99,13 @@ pub const scope: Scope = .{
         },
     },
     .types = &.{
+        .{ .name = "Handle", .definition = .{ .fields = &.{
+            .{
+                .name = "name",
+                .signature = "string?",
+                .doc = "The registered name, or ``nil`` for an anonymous animation.",
+            },
+        } } },
         .{ .name = "Definition", .definition = .{ .fields = &.{
             .{
                 .name = "draw",
@@ -138,26 +152,50 @@ pub const scope: Scope = .{
         },
         .{
             .name = "Entry",
-            .doc = "An animation name or a placement specifying its drawing layers.",
-            .definition = .{ .alias = "string|tily.animation.Placement" },
+            .doc = "An animation name, handle or placement.",
+            .definition = .{ .alias = "string|tily.animation.Handle|tily.animation.Placement" },
         },
     },
 };
 
 const Member = struct {
-    id: usize,
+    handle: *Handle,
+    kind: union(enum) { native: Animation.Type, custom: Callbacks },
     layer: u8 = Layer.animation,
     overlay_layer: ?u8 = null,
 };
 
-const Members = union(enum) {
-    single: [1]Member,
-    combination: []const Member,
+const Definition = struct {
+    keymap: ?usize = null,
+    members: union(enum) { single: [1]Member, combination: []const Member },
+};
 
-    fn items(self: *const Members) []const Member {
-        return switch (self.*) {
+pub const Handle = struct {
+    const metatable = "tily.animation.Handle";
+
+    name: ?[]const u8,
+    reference: i32,
+    definition: Definition,
+
+    fn index(lua: *Lua) i32 {
+        const handle = lua.checkUserdata(Handle, 1, metatable);
+        if (lua.typeOf(2) != .string) return 0;
+        const key = lua.toString(2) catch unreachable;
+        if (!std.mem.eql(u8, key, "name")) return 0;
+        stack.pushValue(lua, handle.name);
+        return 1;
+    }
+
+    pub fn prepare(self: *const Handle, native: *Animation) !void {
+        for (self.members()) |member| {
+            if (member.kind == .native) try native.prepare(member.kind.native);
+        }
+    }
+
+    fn members(self: *const Handle) []const Member {
+        return switch (self.definition.members) {
             .single => |*single| single,
-            .combination => |combination| combination,
+            .combination => |items| items,
         };
     }
 };
@@ -174,16 +212,6 @@ const Callbacks = struct {
     draw: i32,
     update: ?i32,
     draw_overlay: ?i32,
-    keymap: ?usize,
-};
-
-const Definition = struct {
-    name: []const u8,
-    cycle: bool,
-    kind: union(enum) {
-        custom: Callbacks,
-        combination: []Member,
-    },
 };
 
 pub const Focus = struct {
@@ -192,31 +220,53 @@ pub const Focus = struct {
 };
 
 pub const State = struct {
-    allocator: std.mem.Allocator,
     io: std.Io,
-    definitions: std.ArrayList(Definition) = .empty,
-    selected: ?usize = null,
+    names: std.array_hash_map.String(*Handle) = .empty,
+    selected: ?*Handle = null,
     layers: Layer.Set = .empty,
     keyboard_focus: ?Focus = null,
     started_ms: i64 = 0,
     paused_at_ms: ?i64 = null,
 
-    pub fn deinit(self: *State) void {
-        for (self.definitions.items) |definition| {
-            self.allocator.free(definition.name);
-            if (definition.kind == .combination) {
-                self.allocator.free(definition.kind.combination);
-            }
+    pub fn registerBuiltins(self: *State, lua: *Lua, arena: std.mem.Allocator) !void {
+        try lua.newMetatable(Handle.metatable);
+        lua.pushFunction(zlua.wrap(Handle.index));
+        lua.setField(-2, "__index");
+        lua.pushBoolean(false);
+        lua.setField(-2, "__metatable");
+        lua.pop(1);
+
+        const modes = std.enums.values(Animation.Type);
+        try self.names.ensureUnusedCapacity(arena, modes.len);
+        for (modes) |mode| {
+            const handle = lua.newUserdata(Handle);
+            const member: Member = .{
+                .handle = handle,
+                .kind = .{ .native = mode },
+                .overlay_layer = if (mode == .snow) Layer.overlay else null,
+            };
+            self.store(lua, handle, @tagName(mode), .{ .members = .{ .single = .{member} } });
+            lua.pop(1);
         }
-        self.definitions.deinit(self.allocator);
     }
 
-    fn find(self: *const State, name: []const u8) ?usize {
-        if (std.meta.stringToEnum(Animation.Type, name)) |mode| return @backingInt(mode);
-        for (self.definitions.items, modes.len..) |definition, id| {
-            if (std.mem.eql(u8, definition.name, name)) return id;
-        }
-        return null;
+    fn store(self: *State, lua: *Lua, handle: *Handle, name: ?[]const u8, def: Definition) void {
+        _ = lua.getMetatableRegistry(Handle.metatable);
+        lua.setMetatable(-2);
+        handle.* = .{
+            .name = name,
+            .reference = stack.refValue(lua, -1),
+            .definition = def,
+        };
+        if (name) |key| self.names.putAssumeCapacityNoClobber(key, handle);
+    }
+
+    fn lookup(self: *const State, lua: *Lua, index: i32) ?*Handle {
+        return switch (lua.typeOf(index)) {
+            .string => self.names.get(lua.toString(index) catch unreachable),
+            .userdata => lua.checkUserdata(Handle, index, Handle.metatable),
+            else => lua.raiseErrorStr("expected an animation name or handle", .{}),
+        };
     }
 
     pub fn hasExclusiveFocus(self: *const State) bool {
@@ -240,7 +290,7 @@ pub const State = struct {
         self.paused_at_ms = null;
     }
 
-    fn setSelection(self: *State, selection: ?usize) void {
+    fn setSelection(self: *State, selection: ?*Handle) void {
         self.keyboard_focus = null;
         if (selection == self.selected) return;
 
@@ -248,49 +298,27 @@ pub const State = struct {
         self.started_ms = time.nowMs(self.io);
         self.paused_at_ms = null;
         self.layers = .empty;
-        const active = self.members(selection orelse return);
-        for (active.items()) |member| {
+        const handle = selection orelse return;
+        for (handle.members()) |member| {
             self.layers.set(member.layer);
             if (member.overlay_layer) |layer| self.layers.set(layer);
         }
     }
 
-    fn members(self: *const State, id: usize) Members {
-        const has_overlay = if (id < modes.len)
-            modes[id] == .snow
-        else switch (self.definitions.items[id - modes.len].kind) {
-            .custom => |callbacks| callbacks.draw_overlay != null,
-            .combination => |items| return .{ .combination = items },
-        };
-        return .{ .single = .{.{
-            .id = id,
-            .overlay_layer = if (has_overlay) Layer.overlay else null,
-        }} };
-    }
-
-    pub fn prepare(self: *const State, native: *Animation, selection: ?usize) !void {
-        const active = self.members(selection orelse return);
-        for (active.items()) |member| {
-            if (member.id < modes.len) try native.prepare(modes[member.id]);
-        }
-    }
-
-    pub fn activate(self: *State, native: *Animation, selection: ?usize) !void {
-        try self.prepare(native, selection);
+    pub fn activate(self: *State, native: *Animation, selection: ?*Handle) !void {
+        if (selection) |handle| try handle.prepare(native);
         self.setSelection(selection);
     }
 
     fn cycle(self: *State, native: *Animation, direction: Direction) !void {
-        const count = modes.len + self.definitions.items.len;
-        var id = self.selected orelse if (direction == .next) count - 1 else 0;
-        while (true) {
-            id = switch (direction) {
-                .next => (id + 1) % count,
-                .prev => if (id == 0) count - 1 else id - 1,
-            };
-            if (id < modes.len or self.definitions.items[id - modes.len].cycle) break;
-        }
-        try self.activate(native, id);
+        const count = self.names.count();
+        const name = if (self.selected) |handle| handle.name else null;
+        const current = if (name) |key| self.names.getIndex(key) else null;
+        const index = switch (direction) {
+            .next => if (current) |i| (i + 1) % count else 0,
+            .prev => if (current) |i| (i + count - 1) % count else count - 1,
+        };
+        try self.activate(native, self.names.values()[index]);
     }
 
     pub fn update(
@@ -303,18 +331,16 @@ pub const State = struct {
     ) !bool {
         const screen = native.win;
         const selected = self.selected orelse return true;
-        const active = self.members(selected);
         const elapsed_ms = now_ms - self.started_ms;
         context.animation = native;
         defer context.animation = null;
-        for (active.items()) |member| {
-            if (member.id < modes.len) {
-                try native.update(modes[member.id], scene);
+        for (selected.members()) |member| {
+            if (member.kind == .native) {
+                try native.update(member.kind.native, scene);
                 continue;
             }
-            const definition = &self.definitions.items[member.id - modes.len];
             const method: Callback = .{ .update = elapsed_ms };
-            if (!self.call(lua, context, definition, method, screen)) return false;
+            if (!self.call(lua, context, member, method, screen)) return false;
             if (selected != self.selected or self.paused_at_ms != null) break;
         }
         return true;
@@ -329,19 +355,17 @@ pub const State = struct {
         layer: u8,
     ) !bool {
         if (!self.layers.isSet(layer)) return true;
-        const active = self.members(self.selected.?);
-        for (active.items()) |member| {
+        for (self.selected.?.members()) |member| {
             const base = member.layer == layer;
             const overlay = member.overlay_layer == layer;
             if (!base and !overlay) continue;
-            if (member.id < modes.len) {
-                if (base) try native.draw(modes[member.id], scene, context.terminal_color);
+            if (member.kind == .native) {
+                if (base) try native.draw(member.kind.native, scene, context.terminal_color);
                 if (overlay) try native.drawSnowOverlay(scene);
                 continue;
             }
-            const definition = &self.definitions.items[member.id - modes.len];
-            if (base and !self.call(lua, context, definition, .draw, native.win)) return false;
-            if (overlay and !self.call(lua, context, definition, .draw_overlay, native.win)) {
+            if (base and !self.call(lua, context, member, .draw, native.win)) return false;
+            if (overlay and !self.call(lua, context, member, .draw_overlay, native.win)) {
                 return false;
             }
         }
@@ -352,11 +376,11 @@ pub const State = struct {
         self: *State,
         lua: *Lua,
         context: *Context,
-        definition: *const Definition,
+        member: Member,
         method: Callback,
         screen: Rect,
     ) bool {
-        const callbacks = definition.kind.custom;
+        const callbacks = member.kind.custom;
         const callback = switch (method) {
             .update => callbacks.update orelse return true,
             .draw => callbacks.draw,
@@ -387,7 +411,7 @@ pub const State = struct {
         lua.protectedCall(.{ .args = 2 }) catch |err| {
             const message = lua.toString(-1) catch @errorName(err);
             log.err("{s}.{s}: {s}; disabling animations", .{
-                definition.name, @tagName(method), message,
+                member.handle.name orelse "<anonymous>", @tagName(method), message,
             });
             context.callbackFailed();
             self.setSelection(null);
@@ -398,41 +422,52 @@ pub const State = struct {
 };
 
 fn register(lua: *Lua, context: *Context) i32 {
-    _ = context.requireStartup(lua, "tily.animation.register");
-    if (lua.typeOf(1) != .string or lua.typeOf(2) != .table) {
-        lua.raiseErrorStr("tily.animation.register expects a name and a definition table", .{});
+    const startup = context.requireStartup(lua, "tily.animation.register");
+    if (lua.getTop() != 2 or !lua.isTable(2)) {
+        lua.raiseErrorStr("tily.animation.register expects a name or nil and a definition", .{});
     }
-    const name = lua.toString(1) catch unreachable;
-    registerDefinition(lua, context, name) catch |err|
-        lua.raiseErrorStr("tily.animation.register %s: %s", .{ name.ptr, @errorName(err).ptr });
-    return 0;
+    const name = switch (lua.typeOf(1)) {
+        .nil => null,
+        .string => lua.toString(1) catch unreachable,
+        else => lua.raiseErrorStr("expected an animation name or nil", .{}),
+    };
+    registerDefinition(lua, context, startup.allocator, name) catch |err| {
+        const label = name orelse "<anonymous>";
+        lua.raiseErrorStr("tily.animation.register %s: %s", .{ label.ptr, @errorName(err).ptr });
+    };
+    return 1;
 }
 
-fn registerDefinition(lua: *Lua, context: *Context, name: []const u8) !void {
+fn registerDefinition(
+    lua: *Lua,
+    context: *Context,
+    arena: std.mem.Allocator,
+    name: ?[]const u8,
+) !void {
     const state = &context.animations;
+    const owned_name = if (name) |key| blk: {
+        if (key.len == 0 or std.mem.findScalar(u8, key, 0) != null) return error.InvalidName;
+        if (state.names.contains(key)) return error.DuplicateName;
+        try state.names.ensureUnusedCapacity(arena, 1);
+        break :blk try arena.dupe(u8, key);
+    } else null;
+    errdefer if (owned_name) |key| arena.free(key);
+
+    const handle = lua.newUserdata(Handle);
+    const definition = try readDefinition(lua, context, arena, handle);
+    state.store(lua, handle, owned_name, definition);
+}
+
+fn readDefinition(
+    lua: *Lua,
+    context: *Context,
+    arena: std.mem.Allocator,
+    handle: *Handle,
+) !Definition {
     const top = lua.getTop();
     defer lua.setTop(top);
-    if (name.len == 0 or std.mem.findScalar(u8, name, 0) != null) return error.InvalidName;
-    if (state.find(name) != null) return error.DuplicateName;
-    const cycle_enabled = switch (lua.typeOf(3)) {
-        .none, .nil => true,
-        .table => enabled: {
-            const kind = stack.getRawField(lua, 3, "cycle");
-            defer lua.pop(1);
-            break :enabled switch (kind) {
-                .nil => true,
-                .boolean => lua.toBoolean(-1),
-                else => return error.ExpectedCycleBoolean,
-            };
-        },
-        else => return error.ExpectedOptionsTable,
-    };
-    const owned_name = try state.allocator.dupe(u8, name);
-    errdefer state.allocator.free(owned_name);
-    try state.definitions.ensureUnusedCapacity(state.allocator, 1);
-
     const draw_type = stack.rawFieldType(lua, 2, "draw");
-    const kind: @FieldType(Definition, "kind") = if (draw_type == .nil) blk: {
+    if (draw_type == .nil) {
         const count = lua.lenRaw(2);
         if (count == 0) return error.ExpectedDrawOrCombination;
         lua.pushNil();
@@ -440,43 +475,43 @@ fn registerDefinition(lua: *Lua, context: *Context, name: []const u8) !void {
             _ = stack.arrayIndex(u31, lua, -2, count) orelse return error.ExpectedCombinationList;
         }
 
-        const items = try state.allocator.alloc(Member, count);
-        errdefer state.allocator.free(items);
+        const items = try arena.alloc(Member, count);
+        errdefer arena.free(items);
         for (items, 0..) |*item, index| {
             _ = lua.getIndexRaw(2, @intCast(index + 1));
-            item.* = try readMember(lua, state, lua.absIndex(-1));
+            item.* = try readMember(lua, &context.animations, lua.absIndex(-1));
             lua.pop(1);
             for (items[0..index]) |previous| {
-                if (previous.id == item.id) return error.DuplicateMember;
+                if (previous.handle == item.handle) return error.DuplicateMember;
             }
         }
-        break :blk .{ .combination = items };
-    } else blk: {
-        if (lua.lenRaw(2) != 0 or draw_type != .function) return error.ExpectedDrawFunction;
-        for ([_][:0]const u8{ "update", "draw_overlay" }) |field| {
-            const field_type = stack.rawFieldType(lua, 2, field);
-            if (field_type != .nil and field_type != .function) return error.ExpectedCallback;
-        }
-        const keymap_kind = stack.getRawField(lua, 2, "keymap");
-        const mode = switch (keymap_kind) {
-            .nil => null,
-            .string => context.keymaps.getIndex(lua.toString(-1) catch unreachable) orelse
-                return error.UnknownKeymap,
-            else => return error.ExpectedKeymapName,
-        };
-        lua.pop(1);
-        break :blk .{ .custom = .{
-            .draw = callbackRef(lua, "draw").?,
-            .update = callbackRef(lua, "update"),
-            .draw_overlay = callbackRef(lua, "draw_overlay"),
-            .keymap = mode,
-        } };
+        return .{ .members = .{ .combination = items } };
+    }
+
+    if (lua.lenRaw(2) != 0 or draw_type != .function) return error.ExpectedDrawFunction;
+    for ([_][:0]const u8{ "update", "draw_overlay" }) |field| {
+        const field_type = stack.rawFieldType(lua, 2, field);
+        if (field_type != .nil and field_type != .function) return error.ExpectedCallback;
+    }
+    const keymap_kind = stack.getRawField(lua, 2, "keymap");
+    const mode = switch (keymap_kind) {
+        .nil => null,
+        .string => context.keymaps.getIndex(lua.toString(-1) catch unreachable) orelse
+            return error.UnknownKeymap,
+        else => return error.ExpectedKeymapName,
     };
-    state.definitions.appendAssumeCapacity(.{
-        .name = owned_name,
-        .cycle = cycle_enabled,
-        .kind = kind,
-    });
+    lua.pop(1);
+    const callbacks: Callbacks = .{
+        .draw = callbackRef(lua, "draw").?,
+        .update = callbackRef(lua, "update"),
+        .draw_overlay = callbackRef(lua, "draw_overlay"),
+    };
+    const member: Member = .{
+        .handle = handle,
+        .kind = .{ .custom = callbacks },
+        .overlay_layer = if (callbacks.draw_overlay != null) Layer.overlay else null,
+    };
+    return .{ .keymap = mode, .members = .{ .single = .{member} } };
 }
 
 fn focus(lua: *Lua, context: *Context) i32 {
@@ -488,36 +523,28 @@ fn focus(lua: *Lua, context: *Context) i32 {
         lua.pushBoolean(true);
         return 1;
     }
-    if (lua.typeOf(1) != .string) lua.raiseErrorStr("expected an animation name or nil", .{});
-    const name = lua.toString(1) catch unreachable;
+    const handle = context.animations.lookup(lua, 1);
     const exclusive = switch (lua.typeOf(2)) {
         .none, .nil => false,
         .table => stack.boolField(lua, 2, "exclusive"),
         else => lua.raiseErrorStr("expected animation focus options", .{}),
     };
-    lua.pushBoolean(focusActive(context, name, exclusive));
+    lua.pushBoolean(if (handle) |h| focusActive(context, h, exclusive) else false);
     return 1;
 }
 
-fn focusActive(context: *Context, name: []const u8, exclusive: bool) bool {
+fn focusActive(context: *Context, handle: *Handle, exclusive: bool) bool {
     if (!context.allowsAnimationFocus() or context.hasExclusiveInput()) return false;
 
     const state = &context.animations;
-    const id = state.find(name) orelse return false;
     const selected = state.selected orelse return false;
-    if (id != selected) {
-        const active = state.members(selected);
-        for (active.items()) |member| {
-            if (member.id == id) break;
+    if (handle != selected) {
+        for (selected.members()) |member| {
+            if (member.handle == handle) break;
         } else return false;
     }
 
-    const mode = if (id < modes.len)
-        null
-    else switch (state.definitions.items[id - modes.len].kind) {
-        .custom => |callbacks| callbacks.keymap,
-        .combination => null,
-    };
+    const mode = handle.definition.keymap;
     if (!exclusive and mode == null) return false;
     if (exclusive) state.setPaused(false);
     context.setAnimationFocus(.{ .keymap = mode, .exclusive = exclusive });
@@ -536,16 +563,15 @@ fn readMember(lua: *Lua, state: *State, index: i32) !Member {
     const top = lua.getTop();
     defer lua.setTop(top);
     const kind = lua.typeOf(index);
-    const name = switch (kind) {
-        .string => lua.toString(index) catch unreachable,
+    const handle = switch (kind) {
+        .string, .userdata => state.lookup(lua, index),
         .table => blk: {
             if (stack.getRawField(lua, index, "name") != .string) return error.ExpectedMemberName;
-            break :blk lua.toString(-1) catch unreachable;
+            break :blk state.lookup(lua, -1);
         },
         else => return error.ExpectedMember,
-    };
-    const id = state.find(name) orelse return error.UnknownMember;
-    var member = switch (state.members(id)) {
+    } orelse return error.UnknownMember;
+    var member = switch (handle.definition.members) {
         .single => |single| single[0],
         .combination => return error.NestedCombination,
     };
@@ -563,19 +589,14 @@ fn readMember(lua: *Lua, state: *State, index: i32) !Member {
 fn select(lua: *Lua, context: *Context) i32 {
     const state = &context.animations;
     if (state.keyboard_focus != null) return 0;
-    const id: ?usize = switch (lua.typeOf(1)) {
-        .nil => null,
-        .string => blk: {
-            const name = lua.toString(1) catch unreachable;
-            break :blk state.find(name) orelse
-                lua.raiseErrorStr("tily.animation.select: unknown animation '%s'", .{name.ptr});
-        },
-        else => lua.raiseErrorStr("tily.animation.select expects an animation name or nil", .{}),
-    };
+    const handle = if (lua.typeOf(1) == .nil) null else state.lookup(lua, 1) orelse
+        lua.raiseErrorStr("tily.animation.select: unknown animation '%s'", .{
+            (lua.toString(1) catch unreachable).ptr,
+        });
     if (context.startup != null) {
-        state.setSelection(id);
+        state.setSelection(handle);
     } else if (context.animation) |animation| {
-        state.activate(animation, id) catch |err|
+        state.activate(animation, handle) catch |err|
             lua.raiseErrorStr("tily.animation.select: %s", .{@errorName(err).ptr});
     } else {
         lua.raiseErrorStr("tily.animation.select is unavailable in this context", .{});
@@ -584,16 +605,16 @@ fn select(lua: *Lua, context: *Context) i32 {
 }
 
 fn get(lua: *Lua, context: *Context) i32 {
-    const state = &context.animations;
-    const id = state.selected orelse {
+    const handle = context.animations.selected orelse {
         lua.pushNil();
         return 1;
     };
-    const name = if (id < modes.len)
-        @tagName(modes[id])
-    else
-        state.definitions.items[id - modes.len].name;
-    _ = lua.pushString(name);
+    _ = lua.getIndexRaw(zlua.registry_index, handle.reference);
+    return 1;
+}
+
+fn list(lua: *Lua, context: *Context) i32 {
+    stack.pushValue(lua, context.animations.names.keys());
     return 1;
 }
 

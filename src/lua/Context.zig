@@ -49,7 +49,7 @@ pub fn init(
         .terminal_color = terminal_color,
         .commands = commands,
         .battery = .init(allocator),
-        .animations = .{ .allocator = allocator, .io = io },
+        .animations = .{ .io = io },
         .keymaps = .{ .allocator = allocator },
         .ui = .{ .allocator = allocator },
         .idle = .{ .allocator = allocator },
