@@ -1,8 +1,7 @@
 const std = @import("std");
-const tb = @import("termbox2");
 const Layer = @import("../Layer.zig");
 const zlua = @import("zlua");
-const LoginBox = @import("../LoginBox.zig");
+const Fields = @import("../Login.zig").Fields;
 const Terminal = @import("../terminal.zig");
 const Rect = Terminal.Rect;
 const Context = @import("Context.zig");
@@ -63,13 +62,13 @@ pub const scope: Scope = .{
             .doc = "``echo`` indicates whether PAM expects a visible response. " ++
                 "Toggling the mask leaves it unchanged.",
         },
-        .{ .type = LoginBox.Autologin },
+        .{ .type = canvas.View.Autologin },
         .{
             .type = Layout,
             .doc = "Set ``collision`` to ``true`` to enable collisions with animations.",
         },
         .{ .type = Rect },
-        .{ .type = LoginBox.Field },
+        .{ .type = Fields.Field },
         .{ .type = canvas.Color },
     },
     .types = &.{
@@ -193,13 +192,15 @@ pub const State = struct {
     components: std.ArrayList(Component) = .empty,
     layers: Layer.Set = .empty,
     collisions: std.ArrayList(Rect) = .empty,
+    login_box: @import("../Ui/LoginBox.zig") = .{},
+    style: canvas.View.Style = .{},
     stock: bool = true,
     fallback: bool = false,
     hidden: bool = false,
     dirty: bool = true,
     refresh_interval_ms: ?i64 = null,
-    fields: LoginBox.Fields = .{},
-    pending_focus: ?LoginBox.Field = null,
+    fields: Fields.FieldList = .{},
+    pending_focus: ?Fields.Field = null,
     stock_box: Rect = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
     canvas_ref: ?i32 = null,
 
@@ -226,8 +227,9 @@ pub const State = struct {
 
         self.layers = base_layers;
         const bounds = self.stock_box;
-        self.fields = view.stockFields(bounds);
-        if (LoginBox.hasCollision(bounds)) {
+        const layout = self.login_box.resolve(view, bounds);
+        self.fields = layout.fields;
+        if (layout.collision) {
             try self.collisions.append(self.allocator, bounds);
         }
     }
@@ -247,16 +249,16 @@ pub const State = struct {
         self.stock = true;
     }
 
-    fn resolveFocus(self: *State, context: *Context, box: *LoginBox) void {
+    fn resolveFocus(self: *State, context: *Context, box: *Fields) void {
         const fields = self.fields.items();
         if (self.pending_focus) |id| {
             if (fields.len == 0) return;
-            box.focus = if (self.fields.contains(id)) id else fields[0];
+            box.setFocus(if (self.fields.contains(id)) id else fields[0]);
             self.pending_focus = null;
         } else {
             const id = box.focus orelse return;
             if (self.showStock() or self.fields.contains(id)) return;
-            box.focus = if (fields.len != 0) fields[0] else null;
+            box.setFocus(if (fields.len != 0) fields[0] else null);
         }
         context.keymaps.pending = null;
     }
@@ -267,17 +269,17 @@ pub const State = struct {
         context: *Context,
         screen: Rect,
         view: canvas.View,
-        required: ?LoginBox.Field,
+        required: ?Fields.Field,
     ) !void {
-        defer if (view.autologin == null) self.resolveFocus(context, view.box);
+        defer if (view.autologin == null) self.resolveFocus(context, view.fields);
         self.dirty = false;
         self.refresh_interval_ms = null;
         const was_fallback = self.fallback;
         self.fallback = false;
-        self.stock_box = view.box.layout(screen);
+        self.stock_box = self.login_box.layout(screen);
         try self.resetLayout(view);
 
-        const layout_frame: canvas.LayoutFrame = .{ .screen = screen, .view = view };
+        const layout_frame: canvas.LayoutFrame = .{ .screen = screen, .view = view, .box = self.stock_box };
 
         for (self.components.items, 0..) |*component, index| {
             const top = lua.getTop();
@@ -295,7 +297,7 @@ pub const State = struct {
             }
             if (view.autologin != null) continue;
             for (layout.fields.items()) |id| {
-                if (view.box.fieldAvailable(id, view.username_locked)) self.fields.append(id);
+                if (view.fieldAvailable(id)) self.fields.append(id);
             }
         }
 
@@ -440,26 +442,23 @@ fn focus(lua: *Lua, context: *Context) i32 {
     const id = canvas.fieldId(lua, 1) orelse lua.raiseErrorStr("unknown login field", .{});
     const ui = &context.ui;
     ui.pending_focus = id;
-    if (context.login_box) |box| {
+    if (context.loginFields()) |box| {
         if (!ui.dirty) ui.resolveFocus(context, box);
     }
     ui.dirty = true;
     return 0;
 }
 
-fn navigation(comptime direction: enum { up, down, left, right }) Scope.Export {
+fn navigation(comptime direction: Fields.Direction) Scope.Export {
     const name = @tagName(direction);
     const Callback = struct {
         fn call(lua: *Lua, context: *Context) i32 {
-            const box = context.focusBox() orelse return 0;
-            const key: tb.Event.Key = .{ .codepoint = @field(tb.Event.Key, name) };
-            const previous = box.focus;
-            const mode = context.keymaps.loginMode(box.focusedInput());
-            _ = box.handle(context.ui.fields.items(), key) catch |err|
-                lua.raiseErrorStr("tily.ui.navigation." ++ name ++ ": %s", .{@errorName(err).ptr});
-            if (box.focus != previous) {
-                if (box.focusedInput()) |input| input.keymap = mode;
-            }
+            _ = lua;
+            const inputs = context.focusedFields() orelse return 0;
+            const mode = context.keymaps.loginMode(inputs);
+            const previous = inputs.focus;
+            inputs.navigate(&context.ui.fields, direction);
+            if (inputs.focus != previous) inputs.selectKeymap(mode);
             return 0;
         }
     };
@@ -479,7 +478,7 @@ fn navigation(comptime direction: enum { up, down, left, right }) Scope.Export {
 const Layout = struct {
     bounds: Rect,
     collision: bool = false,
-    fields: []const LoginBox.Field = &.{},
+    fields: []const Fields.Field = &.{},
 };
 
 fn resolve(
@@ -514,7 +513,7 @@ fn resolve(
     };
     lua.pop(1);
 
-    var fields: LoginBox.Fields = .{};
+    var fields: Fields.FieldList = .{};
     switch (stack.getRawField(lua, layout, "fields")) {
         .nil => {},
         .table => {
@@ -551,13 +550,13 @@ const Prompt = struct {
 };
 
 const LoginState = struct {
-    focus: ?LoginBox.Field,
+    focus: ?Fields.Field,
     prompt: ?Prompt,
-    autologin: ?LoginBox.Autologin,
+    autologin: ?canvas.View.Autologin,
 };
 
 fn pushLoginState(lua: *Lua, view: canvas.View) void {
-    const box = view.box;
+    const box = view.fields;
     stack.pushValue(lua, LoginState{
         .focus = box.focus,
         .prompt = if (box.prompt) |question| .{

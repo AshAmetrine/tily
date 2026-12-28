@@ -78,7 +78,7 @@ pub const State = struct {
     }
 
     pub fn notifyFailure(context: *Context, animation: *Animation, screen: Rect) !void {
-        const state = &context.login;
+        const state = &context.hooks;
         const hook = state.failure_hook orelse return;
         const presentation: Presentation = .save(context);
         const lua = context.lua;
@@ -100,7 +100,7 @@ pub const State = struct {
     }
 
     pub fn authenticate(context: *Context, animation: *Animation) bool {
-        const state = &context.login;
+        const state = &context.hooks;
         state.failures = 0;
         const hook = state.session_hook orelse return false;
         state.generation += 1;
@@ -130,10 +130,10 @@ pub const State = struct {
     }
 
     pub fn poll(context: *Context, animation: *Animation, awaiting_session: bool) !?Action {
-        const pending = context.login.pending orelse return null;
+        const pending = context.hooks.pending orelse return null;
         if (awaiting_session and pending.action == null) return null;
 
-        context.login.pending = null;
+        context.hooks.pending = null;
         try pending.presentation.restore(context, animation);
         return if (awaiting_session) pending.action else null;
     }
@@ -151,7 +151,7 @@ fn resolve(comptime action: Action) zlua.CFn {
         fn call(lua: *Lua) i32 {
             const context = lua.toUserdata(Context, Lua.upvalueIndex(1)) catch unreachable;
             const id = lua.toNumber(Lua.upvalueIndex(2)) catch unreachable;
-            const state = &context.login;
+            const state = &context.hooks;
             if (id != @as(zlua.Number, @floatFromInt(state.generation))) return 0;
             const pending = if (state.pending) |*pending| pending else return 0;
             if (pending.action == null) pending.action = action;
@@ -162,12 +162,12 @@ fn resolve(comptime action: Action) zlua.CFn {
 }
 
 fn onFailure(lua: *Lua, context: *Context) i32 {
-    register(lua, context, "tily.login.on_failure", &context.login.failure_hook);
+    register(lua, context, "tily.login.on_failure", &context.hooks.failure_hook);
     return 0;
 }
 
 fn beforeSession(lua: *Lua, context: *Context) i32 {
-    register(lua, context, "tily.login.before_session", &context.login.session_hook);
+    register(lua, context, "tily.login.before_session", &context.hooks.session_hook);
     return 0;
 }
 

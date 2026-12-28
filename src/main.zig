@@ -7,11 +7,11 @@ const tb = @import("termbox2");
 const time = @import("time.zig");
 const Terminal = @import("terminal.zig");
 const Rect = Terminal.Rect;
-const Animation = @import("Animation.zig");
 const Greeter = @import("Greeter.zig");
+const Animation = @import("Animation.zig");
 const locale = @import("Locale.zig");
 const Login = @import("Login.zig");
-const LoginBox = @import("LoginBox.zig");
+const Fields = Login.Fields;
 const LoginState = @import("LoginState.zig");
 const Commands = @import("Commands.zig");
 const lua = @import("lua.zig");
@@ -254,25 +254,25 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
         .block_ramp = config.animation.block_ramp,
     });
     defer anim.deinit();
-    const animations = &lua_context.animations;
-    if (animations.selected) |handle| try handle.prepare(&anim);
+    if (lua_context.animations.selected) |handle| try handle.prepare(&anim);
 
     var sessions: ?zgsld.ipc.SessionList = null;
     defer if (sessions) |*list| list.deinit();
     var accounts: ?zgsld.users.UserList = null;
     defer if (accounts) |*list| list.deinit();
-    var response_buffer: [LoginBox.response_capacity]u8 = undefined;
-    var login_box = LoginBox.init(init.gpa, &response_buffer, .{
-        .box = lua_context.builtin_box,
-        .username_mode = config.username.mode,
+    lua_context.ui.style = .{
         .prompt_mask = config.prompt.mask,
-        .default_session = res.args.@"default-session",
         .error_fg = terminal_color.namedColor(.red, .{}),
+    };
+    var response_buffer: [Fields.response_capacity]u8 = undefined;
+    var fields = Fields.init(init.gpa, &response_buffer, .{
+        .username_mode = config.username.mode,
+        .default_session = res.args.@"default-session",
     });
-    defer login_box.deinit();
-    login_box.remembered = remembered;
+    defer fields.deinit();
+    fields.remembered = remembered;
     if (config.info_line.initial_message) |message| {
-        try login_box.info_line.append(init.gpa, .{
+        try fields.info_line.append(init.gpa, .{
             .err = false,
             .message = .{ .literal = message },
         });
@@ -280,17 +280,18 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
     if (preview) {
         // TRANSLATORS: The preview password is appended after this label.
         const label = locale.gettext("Preview password: ");
-        try login_box.info_line.append(init.gpa, .{
+        try fields.info_line.append(init.gpa, .{
             .err = false,
             .message = .{ .literal = try std.mem.concat(arena, u8, &.{ label, preview_password }) },
         });
     }
-    if (config.username.mode == .picker) accounts = try loadUsers(init.io, &login_box, preview);
-    sessions = try loadSessions(init.io, arena, &login_box, connection, &config);
-    try login_box.restoreLastLogin();
+    if (config.username.mode == .picker) accounts = try loadUsers(init.io, &fields, preview);
+    sessions = try loadSessions(init.io, arena, &fields, connection, &config);
+    try fields.restoreLastLogin();
 
     var incoming: Login.EventBuffer = undefined;
     var login: Login = .{
+        .fields = &fields,
         .io = init.io,
         .allocator = init.gpa,
         .connection = connection,
@@ -298,7 +299,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
         .reader = .init(init.io, init.gpa, connection, &incoming),
     };
     defer login.deinit();
-    try login.requestAutologin(&login_box);
+    try login.requestAutologin();
 
     const start_ms = time.nowMs(init.io);
     lua_context.timers.start(start_ms);
@@ -307,7 +308,6 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
         .context = &lua_context,
         .login = &login,
         .anim = &anim,
-        .login_box = &login_box,
         .options = config.animation,
         .preview = preview,
         .state_dir = state_dir,
@@ -321,15 +321,15 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
     try greeter.run();
 }
 
-fn loadUsers(io: std.Io, login_box: *LoginBox, preview: bool) !?zgsld.users.UserList {
-    const allocator = login_box.allocator;
+fn loadUsers(io: std.Io, fields: *Fields, preview: bool) !?zgsld.users.UserList {
+    const allocator = fields.allocator;
     var accounts: ?zgsld.users.UserList = if (preview)
         null
     else
         zgsld.users.passwd.getUsers(allocator, io, .{}) catch |err| switch (err) {
             error.OutOfMemory, error.Canceled => return err,
             else => {
-                try login_box.addError(locale.mark("Unable to list users"));
+                try fields.addError(locale.mark("Unable to list users"));
                 return null;
             },
         };
@@ -338,18 +338,18 @@ fn loadUsers(io: std.Io, login_box: *LoginBox, preview: bool) !?zgsld.users.User
     if (accounts) |list| {
         for (list.items) |user| {
             if (user.name.len == 0 or !std.unicode.utf8ValidateSlice(user.name)) continue;
-            try login_box.users.append(allocator, .{ .account = user.name });
+            try fields.users.append(allocator, .{ .account = user.name });
         }
     } else {
         for ([_][]const u8{ "alice", "bob" }) |name| {
-            try login_box.users.append(allocator, .{ .account = name });
+            try fields.users.append(allocator, .{ .account = name });
         }
     }
 
-    const users = login_box.users.list.items;
+    const users = fields.users.list.items;
     if (users.len != 0) {
-        std.mem.sort(LoginBox.UserChoice, users, {}, LoginBox.UserChoice.lessThan);
-        try login_box.users.append(allocator, .other);
+        std.mem.sort(Fields.UserChoice, users, {}, Fields.UserChoice.lessThan);
+        try fields.users.append(allocator, .other);
     }
     return accounts;
 }
@@ -357,16 +357,16 @@ fn loadUsers(io: std.Io, login_box: *LoginBox, preview: bool) !?zgsld.users.User
 fn loadSessions(
     io: std.Io,
     arena: std.mem.Allocator,
-    login_box: *LoginBox,
+    fields: *Fields,
     connection: *zgsld.ipc.Connection,
     config: *const lua.Config,
 ) !?zgsld.ipc.SessionList {
-    const allocator = login_box.allocator;
+    const allocator = fields.allocator;
     const result = connection.listSessions(io, allocator);
     var sessions: ?zgsld.ipc.SessionList = result catch |err| switch (err) {
         error.DesktopSessionsUnsupported => null,
         error.SessionListFailed => blk: {
-            try login_box.addError(locale.mark("Unable to list sessions"));
+            try fields.addError(locale.mark("Unable to list sessions"));
             break :blk null;
         },
         else => return err,
@@ -375,7 +375,7 @@ fn loadSessions(
 
     if (sessions) |list| {
         for (list.items) |session| {
-            try login_box.sessions.append(allocator, .{
+            try fields.sessions.append(allocator, .{
                 .id = try std.mem.concat(arena, u8, &.{ "desktop:", session.id }),
                 .request = .{ .desktop = session.id },
                 .kind = session.kind,
@@ -385,10 +385,10 @@ fn loadSessions(
     }
 
     const custom = connection.capabilities.custom_sessions orelse return sessions;
-    if (config.show_shell) try login_box.sessions.append(allocator, LoginBox.Session.shell);
+    if (config.show_shell) try fields.sessions.append(allocator, Fields.Session.shell);
     for (config.sessions) |session| {
         if (session.type == .x11 and !custom.x11) continue;
-        try login_box.sessions.append(allocator, .{
+        try fields.sessions.append(allocator, .{
             .id = try std.mem.concat(arena, u8, &.{ "custom:", session.id }),
             .request = .{ .custom = .{
                 .session_type = if (session.type == .x11) .x11 else .command,

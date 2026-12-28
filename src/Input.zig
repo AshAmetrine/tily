@@ -1,6 +1,5 @@
 const std = @import("std");
 const tb = @import("termbox2");
-const Key = tb.Event.Key;
 const Terminal = @import("terminal.zig");
 
 const Input = @This();
@@ -8,22 +7,9 @@ const Input = @This();
 input: std.ArrayList(u8) = .empty,
 cursor: usize = 0,
 offset: usize = 0,
-keymap: ?usize = null,
 
-pub fn handleKey(self: *Input, key: Key) ?u21 {
-    if (key.matches(Key.backspace, .{})) {
-        self.backspace();
-    } else if (key.matches(Key.left, .{})) {
-        self.left();
-    } else if (key.matches(Key.right, .{})) {
-        self.right();
-    } else if (!key.mods.ctrl and !key.mods.alt) {
-        return key.codepoint;
-    }
-    return null;
-}
-
-pub fn insert(self: *Input, allocator: std.mem.Allocator, c: u8) !void {
+pub fn insertAscii(self: *Input, allocator: std.mem.Allocator, codepoint: u21) !void {
+    const c = std.math.cast(u8, codepoint) orelse return;
     if (!std.ascii.isPrint(c)) return;
     try self.input.insert(allocator, self.cursor, c);
     self.cursor += 1;
@@ -95,11 +81,6 @@ fn nextUtf8Boundary(text: []const u8, index: usize) usize {
 }
 
 pub fn clear(self: *Input) void {
-    self.clearText();
-    self.keymap = null;
-}
-
-pub fn clearText(self: *Input) void {
     self.input.clearRetainingCapacity();
     std.crypto.secureZero(u8, self.input.allocatedSlice());
     self.cursor = 0;

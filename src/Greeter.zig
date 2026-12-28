@@ -4,7 +4,6 @@ const zgsld = @import("zgsld");
 const time = @import("time.zig");
 const Animation = @import("Animation.zig");
 const Login = @import("Login.zig");
-const LoginBox = @import("LoginBox.zig");
 const Layer = @import("Layer.zig");
 const key_hints = @import("lua/ui/key_hints.zig");
 const LoginState = @import("LoginState.zig");
@@ -17,7 +16,6 @@ const Greeter = @This();
 context: *lua.Context,
 login: *Login,
 anim: *Animation,
-login_box: *LoginBox,
 options: lua.Config.AnimationOptions,
 preview: bool,
 state_dir: ?std.Io.Dir,
@@ -29,7 +27,8 @@ buffered_event: ?tb.Event = null,
 pub fn run(self: *Greeter) !void {
     const context = self.context;
     const login = self.login;
-    const login_box = self.login_box;
+    context.login = login;
+    defer context.login = null;
     const anim = self.anim;
     var screen = anim.win;
     const idle = &context.idle;
@@ -49,49 +48,9 @@ pub fn run(self: *Greeter) !void {
     const ui = &context.ui;
 
     while (true) {
-        const login_now_ms = time.nowMs(context.io);
-        const was_cancelling = login.state == .cancelling;
-        const login_update = try login.update(login_box, login_now_ms);
-        if (login_update != .unchanged) {
-            if (was_cancelling and login.state == .idle) {
-                if (login_box.focusedInput()) |input| input.keymap = context.keymaps.navigation;
-            }
-            ui.dirty = true;
-        }
-        switch (login_update) {
-            .auth_failed => failure_pending = context.login.reject(),
-            .authenticated => {
-                if (!Hooks.authenticate(context, anim)) {
-                    try login.startSession(login_box);
-                }
-            },
-            .accepted => {
-                if (login.autologin == .active) return;
-                if (self.state_dir) |dir| {
-                    const username = login.username.?;
-                    const session = login_box.sessions.current().?;
-                    LoginState.save(dir, context.io, login.allocator, username, session.id) catch |err| {
-                        std.log.warn("Unable to save login state ({t})", .{err});
-                    };
-                }
-                return;
-            },
-            else => {},
-        }
-        if (try login.advanceAutologin(login_box, login_now_ms)) ui.dirty = true;
-        if (try Hooks.poll(
-            context,
-            anim,
-            login.state == .awaiting_session,
-        )) |action| {
-            switch (action) {
-                .start => try login.startSession(login_box),
-                .cancel => try login.cancel(login_box),
-            }
-            ui.dirty = true;
-        }
-        context.login_idle = login.state == .idle;
-        if (!context.allowsAnimationFocus()) context.setAnimationFocus(null);
+        const update = try self.updateLogin();
+        if (update == .accepted) return;
+        failure_pending = update == .notify_failure;
         try self.poll();
         const now_ms = time.nowMs(context.io);
         const drawable = !screen.isEmpty();
@@ -104,24 +63,13 @@ pub fn run(self: *Greeter) !void {
             }
         }
         var autologin_buffer: [512]u8 = undefined;
-        const view: lua.UiCanvas.View = .{
-            .box = login_box,
-            .username_locked = login.usernameLocked(),
-            .notice = login.notice(),
-            .autologin = login.autologinView(&autologin_buffer),
-        };
-        context.login_box = switch (login.state) {
-            .awaiting_session, .cancelling, .starting => null,
-            else => login_box,
-        };
+        const view: lua.UiCanvas.View = .init(login, ui.style, &autologin_buffer);
         // Failure hooks can snapshot the back buffer even on an inactive VT.
         const render = self.vt_active or failure_pending;
         if (render and ui.dirty) {
-            const required = login.requiredField(login_box);
-            try ui.rebuild(context.lua, context, screen, view, required);
+            try ui.rebuild(context.lua, context, screen, view, view.required);
             refresh = true;
         }
-        context.syncEditor(login_box);
         const scene: Animation.Scene = .{
             .collision = if (ui.hidden) &.{} else ui.collisions.items,
         };
@@ -137,8 +85,6 @@ pub fn run(self: *Greeter) !void {
 
         if (render and (refresh or (animation_pending and now_ms >= next_draw_ms))) {
             if (drawable) {
-                login_box.hide_fields = login.autologin == .requested or
-                    login.autologin == .active;
                 if (!try drawFrame(context, anim, scene, view)) {
                     refresh = true;
                     continue;
@@ -158,7 +104,7 @@ pub fn run(self: *Greeter) !void {
             refresh = true;
             continue;
         }
-        if (context.login.pending) |pending| {
+        if (context.hooks.pending) |pending| {
             if (pending.action != null) continue;
         }
 
@@ -184,14 +130,14 @@ pub fn run(self: *Greeter) !void {
                 if (self.preview and k.matches('c', .{ .ctrl = true })) return;
                 const was_hidden = ui.hidden;
                 Idle.onKey(context, anim);
-                if (try login.cancelAutologinOnKey(login_box)) break :key;
+                if (try login.cancelAutologinOnKey()) break :key;
                 if (was_hidden and !ui.hidden) break :key;
 
-                const focus_box = if (context.loginHasFocus()) context.login_box else null;
+                const focus_box = if (context.loginHasFocus()) context.loginFields() else null;
                 if (context.dispatchKey(k, anim, focus_box)) break :key;
 
-                const box = focus_box orelse continue;
-                try login.handle(box, ui.fields.items(), k);
+                if (focus_box == null) continue;
+                _ = try login.handle(&ui.fields, k);
             },
             .resize => |r| {
                 screen.height = r.h;
@@ -202,6 +148,40 @@ pub fn run(self: *Greeter) !void {
         }
         ui.dirty = true;
     }
+}
+
+fn updateLogin(self: *Greeter) !enum { pending, notify_failure, accepted } {
+    const context = self.context;
+    const login = self.login;
+    const update = try login.update(time.nowMs(login.io));
+    if (update != .unchanged) context.ui.dirty = true;
+    var notify_failure = false;
+    switch (update) {
+        .cancelled => login.fields.selectKeymap(context.keymaps.navigation),
+        .auth_failed => notify_failure = context.hooks.reject(),
+        .authenticated => {
+            if (!Hooks.authenticate(context, self.anim)) try login.startSession();
+        },
+        .accepted => |selection| {
+            const ids = selection orelse return .accepted;
+            const dir = self.state_dir orelse return .accepted;
+            LoginState.save(dir, login.io, login.allocator, ids.user, ids.session) catch |err| {
+                std.log.warn("Unable to save login state ({t})", .{err});
+            };
+            return .accepted;
+        },
+        .unchanged, .changed => {},
+    }
+    const awaiting = login.state == .awaiting_session;
+    if (try Hooks.poll(context, self.anim, awaiting)) |action| {
+        switch (action) {
+            .start => try login.startSession(),
+            .cancel => try login.cancel(),
+        }
+        context.ui.dirty = true;
+    }
+    if (!context.allowsAnimationFocus()) context.setAnimationFocus(null);
+    return if (notify_failure) .notify_failure else .pending;
 }
 
 fn poll(self: *Greeter) !void {
@@ -238,7 +218,7 @@ fn nextEvent(self: *Greeter, timeout_ms: u31) !?tb.Event {
 
     // Alt characters arrive as Esc followed by a character. Never wait for a
     // second key or consume it unless the active map accepts the combination.
-    const focus_box = if (context.loginHasFocus()) context.login_box else null;
+    const focus_box = if (context.loginHasFocus()) context.loginFields() else null;
     const mode = context.activeMode(focus_box) orelse return event;
     const keymaps = &context.keymaps;
     if (!keymaps.maps.values()[mode.index].has_alt) return event;
@@ -275,9 +255,9 @@ fn drawFrame(
     while (ordered.next()) |index| {
         const layer: u8 = @intCast(index);
         if (!try animations.draw(context, anim, scene, layer)) return false;
-        if (stock and layer == Layer.scene) try view.box.drawScene(ui.stock_box);
+        if (stock and layer == Layer.scene) try ui.login_box.drawScene(ui.stock_box);
         if (stock and layer == Layer.foreground) {
-            try view.drawForeground(ui.stock_box, context.activeKeymapLabel());
+            try ui.login_box.drawForeground(view, ui.stock_box, context.activeKeymapLabel());
             if (ui.stock) try key_hints.drawStock(context, anim.win);
         }
         if (!ui.draw(context.lua, context, view, layer)) return false;

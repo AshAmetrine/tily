@@ -22,7 +22,7 @@ pub const scope: Scope = .{
             Input.deleteToEnd,
             "Deletes everything from the cursor to the end of the field.",
         ),
-        action("clear", Input.clearText, "Clears the field."),
+        action("clear", Input.clear, "Clears the field."),
     },
 };
 
@@ -33,8 +33,8 @@ fn action(
 ) Scope.Export {
     const Callback = struct {
         fn call(_: *zlua.Lua, context: *Context) i32 {
-            const box = context.focusBox() orelse return 0;
-            const input = box.focusedInput() orelse return 0;
+            const fields = context.focusedFields() orelse return 0;
+            const input = fields.focusedInput() orelse return 0;
             method(input);
             return 0;
         }

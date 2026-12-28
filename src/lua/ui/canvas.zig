@@ -4,46 +4,23 @@ const tb = @import("termbox2");
 const Context = @import("../Context.zig");
 const Scope = @import("../Scope.zig");
 const stack = @import("../stack.zig");
-const LoginBox = @import("../../LoginBox.zig");
+const Fields = @import("../../Login.zig").Fields;
 const Terminal = @import("../../terminal.zig");
 const Rect = Terminal.Rect;
 const Lua = zlua.Lua;
 const snapshot_attributes = "tily.ui.SnapshotAttributes";
 
-pub const View = struct {
-    box: *LoginBox,
-    username_locked: bool,
-    notice: ?[]const u8,
-    autologin: ?LoginBox.Autologin,
-
-    pub fn stockFields(self: View, bounds: Rect) LoginBox.Fields {
-        if (self.autologin != null) return .{};
-        return self.box.stockFields(bounds, self.username_locked);
-    }
-
-    pub fn drawForeground(self: View, bounds: Rect, keymap_label: ?[]const u8) !void {
-        try self.box.drawForeground(
-            bounds,
-            self.username_locked,
-            self.notice,
-            self.autologin,
-            keymap_label,
-        );
-    }
-};
+pub const View = @import("../../Ui/View.zig");
 
 pub const LayoutFrame = struct {
+    box: Rect,
     screen: Rect,
     view: View,
 };
 
 pub const Pass = enum { draw_scene, draw_foreground, draw };
 
-pub const ResolvedLayout = struct {
-    bounds: Rect,
-    fields: LoginBox.Fields = .{},
-    collision: bool = false,
-};
+pub const ResolvedLayout = @import("../../Ui/Layout.zig").Item;
 
 pub const Frame = struct {
     terminal_color: *Terminal.Color,
@@ -109,9 +86,10 @@ fn method(
 ) Scope.Export {
     const Callback = struct {
         fn call(lua: *Lua, context: *Context) i32 {
-            if (context.phase != .draw) lua.raiseErrorStr("canvas is only available while drawing", .{});
-            const frame = context.phase.draw;
-            handler(lua, frame) catch |err| lua.raiseErrorStr("canvas: %s", .{@errorName(err).ptr});
+            if (context.phase != .draw)
+                lua.raiseErrorStr("canvas is only available while drawing", .{});
+            handler(lua, context.phase.draw) catch |err|
+                lua.raiseErrorStr("canvas: %s", .{@errorName(err).ptr});
             return 0;
         }
     };
@@ -133,8 +111,8 @@ pub fn push(lua: *Lua, context: *Context) void {
     context.ui.canvas_ref = stack.refValue(lua, -1);
 }
 
-pub fn fieldId(lua: *Lua, index: i32) ?LoginBox.Field {
-    return std.meta.stringToEnum(LoginBox.Field, lua.toString(index) catch return null);
+pub fn fieldId(lua: *Lua, index: i32) ?Fields.Field {
+    return std.meta.stringToEnum(Fields.Field, lua.toString(index) catch return null);
 }
 
 pub fn readLayer(lua: *Lua, index: i32, default: u8) !u8 {
@@ -345,5 +323,5 @@ fn field(lua: *Lua, frame: *const Frame) !void {
     const row: Rect = .{ .x = bounds.x + x, .y = bounds.y + y, .width = width, .height = 1 };
     const view = frame.view orelse return error.ExpectedUiComponent;
     const attrs = colors(lua, 6, frame.terminal_color);
-    try view.box.drawField(id, row, attrs, view.username_locked, view.notice);
+    try view.drawField(id, row, attrs);
 }

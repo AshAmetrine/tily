@@ -9,7 +9,8 @@ const Commands = @import("../Commands.zig");
 const Terminal = @import("../terminal.zig");
 const Config = @import("../Config.zig");
 const anim = @import("animation.zig");
-const LoginBox = @import("../LoginBox.zig");
+const Login = @import("../Login.zig");
+const Fields = Login.Fields;
 const Ui = @import("ui.zig").State;
 const canvas = @import("ui/canvas.zig");
 const keymap = @import("keymap.zig");
@@ -26,7 +27,7 @@ pub const Startup = struct {
 
 pub const Event = struct {
     animation: *Animation,
-    box: ?*LoginBox = null,
+    fields: ?*Fields = null,
 };
 
 pub const Phase = union(enum) {
@@ -47,10 +48,8 @@ timers: @import("timer.zig").State,
 phase: Phase = .inactive,
 animations: anim.State,
 keymaps: keymap.State,
-login_idle: bool = true,
-login: LoginHooks = .{},
-login_box: ?*LoginBox = null,
-builtin_box: LoginBox.LayoutOptions = .{},
+login: ?*const Login = null,
+hooks: LoginHooks = .{},
 commands: ?*Commands = null,
 ui: Ui,
 
@@ -114,8 +113,13 @@ pub fn callEvent(self: *Context, event: Event, name: []const u8) bool {
     return true;
 }
 
-pub fn focusBox(self: *const Context) ?*LoginBox {
-    return if (self.phase == .event) self.phase.event.box else null;
+pub fn focusedFields(self: *const Context) ?*Fields {
+    return if (self.phase == .event) self.phase.event.fields else null;
+}
+
+pub fn loginFields(self: *const Context) ?*Fields {
+    const login = self.login orelse return null;
+    return login.inputFields();
 }
 
 pub fn requestRefresh(self: *Context, interval_ms: i64) void {
@@ -138,7 +142,8 @@ pub fn hasExclusiveInput(self: *const Context) bool {
 }
 
 pub fn allowsAnimationFocus(self: *const Context) bool {
-    return self.login_idle or self.login.pending != null;
+    const login = self.login orelse return true;
+    return login.isIdle() or self.hooks.pending != null;
 }
 
 pub fn setAnimationFocus(self: *Context, focus: ?anim.Focus) void {
@@ -148,18 +153,18 @@ pub fn setAnimationFocus(self: *Context, focus: ?anim.Focus) void {
     self.ui.dirty = true;
 }
 
-pub fn activeMode(self: *const Context, focus_box: ?*LoginBox) ?keymap.State.Mode {
+pub fn activeMode(self: *const Context, focus_box: ?*Fields) ?keymap.State.Mode {
     if (self.keymaps.exclusive) |index| return .{ .target = .exclusive, .index = index };
     if (self.animations.keyboard_focus) |focus| {
         return .{ .target = .animation, .index = focus.keymap orelse return null };
     }
     const box = focus_box orelse return null;
-    const index = self.keymaps.loginMode(box.focusedInput()) orelse return null;
+    const index = self.keymaps.loginMode(box) orelse return null;
     return .{ .target = .login, .index = index };
 }
 
 pub fn activeKeymapIndex(self: *const Context) ?usize {
-    const mode = self.activeMode(self.login_box) orelse return null;
+    const mode = self.activeMode(self.loginFields()) orelse return null;
     return mode.index;
 }
 
@@ -169,7 +174,7 @@ pub fn activeKeymapLabel(self: *const Context) ?[]const u8 {
 }
 
 pub fn callbackFailed(self: *Context) void {
-    if (self.login.cancel()) return;
+    if (self.hooks.cancel()) return;
     if (!self.hasExclusiveInput()) return;
 
     if (self.animations.hasExclusiveFocus()) self.setAnimationFocus(null);
@@ -200,24 +205,11 @@ pub fn requireDraw(
     lua.raiseErrorStr(name ++ " needs a UI draw callback", .{});
 }
 
-pub fn syncEditor(self: *Context, box: *LoginBox) void {
-    const keymaps = &self.keymaps;
-    const editor = if (self.animations.keyboard_focus == null)
-        box.focusedInput()
-    else
-        null;
-    if (keymaps.editor == editor) return;
-
-    keymaps.pending = null;
-    if (keymaps.editor) |input| input.keymap = null;
-    keymaps.editor = editor;
-}
-
 pub fn dispatchKey(
     self: *Context,
     key: tb.Event.Key,
     animation: *Animation,
-    focus_box: ?*LoginBox,
+    focus_box: ?*Fields,
 ) bool {
     const keymaps = &self.keymaps;
     const exclusive = self.hasExclusiveInput();
@@ -227,7 +219,7 @@ pub fn dispatchKey(
     keymaps.pending = null;
     if (!exclusive) {
         if (key.matches(tb.Event.Key.escape, .{})) {
-            if (self.login.cancel()) return true;
+            if (self.hooks.cancel()) return true;
             if (self.ui.hidden) {
                 self.ui.hidden = false;
                 return true;
@@ -239,7 +231,7 @@ pub fn dispatchKey(
         }
         if (keymaps.globalCallback(key)) |callback| {
             _ = self.lua.getIndexRaw(zlua.registry_index, callback);
-            _ = self.callEvent(.{ .animation = animation, .box = focus_box }, "keybind");
+            _ = self.callEvent(.{ .animation = animation, .fields = focus_box }, "keybind");
             return true;
         }
     }
@@ -253,7 +245,7 @@ pub fn dispatchKey(
         };
 
         _ = self.lua.getIndexRaw(zlua.registry_index, binding.callback);
-        _ = self.callEvent(.{ .animation = animation, .box = focus_box }, "keybind");
+        _ = self.callEvent(.{ .animation = animation, .fields = focus_box }, "keybind");
         return true;
     }
     if (mode.target != .login) return true;

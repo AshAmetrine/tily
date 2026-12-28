@@ -5,7 +5,7 @@ const Context = @import("Context.zig");
 const Scope = @import("Scope.zig");
 const stack = @import("stack.zig");
 const Lua = zlua.Lua;
-const Input = @import("../Input.zig");
+const Fields = @import("../Login.zig").Fields;
 const Terminal = @import("../terminal.zig");
 
 const EventKey = tb.Event.Key;
@@ -84,7 +84,6 @@ pub const State = struct {
     initial: ?usize = null,
     navigation: ?usize = null,
     exclusive: ?usize = null,
-    editor: ?*Input = null,
     pending: ?Prefix = null,
 
     fn register(self: *State, name: []const u8, label: ?[]const u8, text_input: bool) !void {
@@ -154,8 +153,9 @@ pub const State = struct {
         return bindings.getIndex(.{ .parent = null, .key = key });
     }
 
-    pub fn loginMode(self: *const State, input: ?*const Input) ?usize {
-        return if (input) |editor| editor.keymap orelse self.initial else self.navigation;
+    pub fn loginMode(self: *const State, fields: *Fields) ?usize {
+        if (fields.focusedInput() == null) return self.navigation;
+        return fields.keymap orelse self.initial;
     }
 
     pub fn deinit(self: *State) void {
@@ -345,8 +345,8 @@ fn select(lua: *Lua, context: *Context) i32 {
         if (lua.getTop() > 1) lua.raiseErrorStr("keymap options require startup", .{});
         if (context.animations.keyboard_focus) |*focus| {
             focus.keymap = mode;
-        } else if (context.focusBox()) |box| {
-            if (box.focusedInput()) |input| input.keymap = mode;
+        } else if (context.focusedFields()) |box| {
+            box.selectKeymap(mode);
         }
     } else {
         lua.raiseErrorStr("tily.keymap.select is unavailable in this context", .{});

@@ -1,5 +1,5 @@
 const zlua = @import("zlua");
-const LoginBox = @import("../../LoginBox.zig");
+const LoginBox = @import("../../Ui/LoginBox.zig");
 const Terminal = @import("../../terminal.zig");
 const Context = @import("../Context.zig");
 const Scope = @import("../Scope.zig");
@@ -44,7 +44,7 @@ pub const scope: Scope = .{
 
 fn setup(lua: *Lua, context: *Context) i32 {
     const startup = context.requireStartup(lua, namespace ++ ".setup");
-    context.builtin_box = config.readValue(
+    context.ui.login_box.options = config.readValue(
         lua,
         startup.allocator,
         1,
@@ -55,10 +55,9 @@ fn setup(lua: *Lua, context: *Context) i32 {
 }
 
 fn layout(lua: *Lua, context: *Context) i32 {
-    if (context.phase != .layout) lua.raiseErrorStr(namespace ++ ".layout needs a UI layout callback", .{});
-    const frame = context.phase.layout;
-    const bounds = context.ui.stock_box;
-    const fields = frame.view.stockFields(bounds);
+    const frame = context.requireLayout(lua, namespace ++ ".layout");
+    const bounds = frame.box;
+    const box = context.ui.login_box.resolve(frame.view, bounds);
     pushValue(lua, .{
         .bounds = Rect{
             .x = bounds.x - frame.screen.x,
@@ -66,8 +65,8 @@ fn layout(lua: *Lua, context: *Context) i32 {
             .width = bounds.width,
             .height = bounds.height,
         },
-        .collision = LoginBox.hasCollision(bounds),
-        .fields = fields.items(),
+        .collision = box.collision,
+        .fields = box.fields.items(),
     });
     return 1;
 }
@@ -78,14 +77,21 @@ fn draw(comptime pass: Pass, comptime doc: []const u8) Scope.Export {
     const name = @tagName(pass);
     const Callback = struct {
         fn call(lua: *Lua, context: *Context) i32 {
-            if (context.phase != .draw) lua.raiseErrorStr(namespace ++ "." ++ name ++ " needs a UI draw callback", .{});
-            const frame = context.phase.draw;
+            const frame = context.requireDraw(lua, namespace ++ "." ++ name);
             const view = frame.view orelse
                 lua.raiseErrorStr(namespace ++ "." ++ name ++ " needs a UI component", .{});
             if ((pass == .draw_content or pass == .draw_foreground) and frame.pass == .draw_scene) {
                 lua.raiseErrorStr(namespace ++ "." ++ name ++ " needs a foreground pass", .{});
             }
-            paint(pass, view, frame.layout.bounds, context) catch |err|
+            const box = &context.ui.login_box;
+            const bounds = frame.layout.bounds;
+            const result = switch (pass) {
+                .draw_scene => box.drawScene(bounds),
+                .draw_background => box.drawBackground(bounds),
+                .draw_foreground => box.drawForeground(view, bounds, context.activeKeymapLabel()),
+                .draw_content => box.drawContent(view, bounds),
+            };
+            result catch |err|
                 lua.raiseErrorStr(namespace ++ "." ++ name ++ ": %s", .{@errorName(err).ptr});
             return 0;
         }
@@ -96,18 +102,4 @@ fn draw(comptime pass: Pass, comptime doc: []const u8) Scope.Export {
         .signature = .{ .function = canvas.draw_signature },
         .doc = doc,
     };
-}
-
-fn paint(comptime pass: Pass, view: canvas.View, bounds: Rect, context: *const Context) !void {
-    switch (pass) {
-        .draw_scene => try view.box.drawScene(bounds),
-        .draw_background => try view.box.drawBackground(bounds),
-        .draw_foreground => try view.drawForeground(bounds, context.activeKeymapLabel()),
-        .draw_content => try view.box.drawContent(
-            bounds,
-            view.username_locked,
-            view.notice,
-            view.autologin,
-        ),
-    }
 }
