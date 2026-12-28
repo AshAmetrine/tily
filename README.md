@@ -7,6 +7,9 @@ A terminal display manager with a Lua-configurable login screen
 </p>
 
 <p align="center">
+  <a href="https://github.com/AshAmetrine/tily/releases/latest">
+    <img alt="Latest release" src="https://img.shields.io/github/v/release/AshAmetrine/tily?style=flat-square&amp;color=405B89" />
+  </a>
   <a href="./LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/license-MIT-405B89?style=flat-square" /></a>
 </p>
 
