@@ -94,6 +94,29 @@ pub fn deinit(self: *Context) void {
     self.battery.deinit();
 }
 
+pub fn dispatchKey(
+    self: *Context,
+    key: tb.Event.Key,
+    animation: *Animation,
+) enum { handled, ignored, login } {
+    const route = self.inputRoute();
+    if (!route.exclusive and key.matches(tb.Event.Key.escape, .{}) and self.escape()) {
+        return .handled;
+    }
+    switch (self.keymaps.match(route, key)) {
+        .callback => |ref| {
+            _ = self.lua.getIndexRaw(zlua.registry_index, ref);
+            _ = self.callEvent(.{
+                .animation = animation,
+                .fields = route.fields,
+            }, "keybind");
+        },
+        .consumed => {},
+        .unbound => return if (route.fields != null) .login else .ignored,
+    }
+    return .handled;
+}
+
 pub fn call(self: *Context, phase: Phase, args: Lua.ProtectedCallArgs) !void {
     const previous = self.phase;
     self.phase = phase;
@@ -133,14 +156,21 @@ pub fn loginFields(self: *const Context) ?*Fields {
     return login.inputFields();
 }
 
-pub fn loginHasFocus(self: *const Context) bool {
-    return !self.ui.hidden and
-        self.animations.keyboard_focus == null and
-        self.keymaps.exclusive == null;
+pub fn inputRoute(self: *const Context) keymap.State.Route {
+    const fields = if (self.ui.hidden) null else self.loginFields();
+    return self.keymaps.route(fields, self.animations.keyboard_focus);
 }
 
-pub fn hasExclusiveInput(self: *const Context) bool {
-    return self.keymaps.exclusive != null or self.animations.hasExclusiveFocus();
+pub fn escape(self: *Context) bool {
+    if (!self.hooks.cancel()) {
+        if (self.ui.hidden) {
+            self.setHidden(false);
+        } else if (self.animations.keyboard_focus != null) {
+            self.setAnimationFocus(null);
+        } else return false;
+    }
+    self.keymaps.resetPrefix();
+    return true;
 }
 
 pub fn allowsAnimationFocus(self: *const Context) bool {
@@ -158,36 +188,28 @@ pub fn setAnimationFocus(self: *Context, focus: ?anim.Focus) void {
         if (self.login) |login| login.fields.selectKeymap(null);
     }
     self.animations.keyboard_focus = focus;
-    self.keymaps.pending = null;
+    self.keymaps.resetPrefix();
     self.ui.requestRedraw();
 }
 
-pub fn activeMode(self: *const Context, focus_box: ?*Fields) ?keymap.State.Mode {
-    if (self.keymaps.exclusive) |index| return .{ .target = .exclusive, .index = index };
-    if (self.animations.keyboard_focus) |focus| {
-        return .{ .target = .animation, .index = focus.keymap orelse return null };
-    }
-    const box = focus_box orelse return null;
-    const index = self.keymaps.loginMode(box) orelse return null;
-    return .{ .target = .login, .index = index };
-}
-
 pub fn activeKeymapIndex(self: *const Context) ?usize {
-    const mode = self.activeMode(self.loginFields()) orelse return null;
+    const route = self.inputRoute();
+    const mode = route.mode orelse return null;
     return mode.index;
 }
 
 pub fn activeKeymapLabel(self: *const Context) ?[]const u8 {
     const index = self.activeKeymapIndex() orelse return null;
-    return self.keymaps.maps.values()[index].label;
+    return self.keymaps.modeLabel(index);
 }
 
 pub fn callbackFailed(self: *Context) void {
     if (self.hooks.cancel()) return;
-    if (!self.hasExclusiveInput()) return;
+    if (!self.inputRoute().exclusive) return;
 
     if (self.animations.hasExclusiveFocus()) self.setAnimationFocus(null);
     self.keymaps.exclusive = null;
+    self.keymaps.resetPrefix();
     self.setHidden(false);
 }
 
@@ -212,52 +234,4 @@ pub fn requireDraw(
 ) *const canvas.Frame {
     if (self.phase == .draw) return self.phase.draw;
     lua.raiseErrorStr(name ++ " needs a UI draw callback", .{});
-}
-
-pub fn dispatchKey(
-    self: *Context,
-    key: tb.Event.Key,
-    animation: *Animation,
-    focus_box: ?*Fields,
-) bool {
-    const keymaps = &self.keymaps;
-    const exclusive = self.hasExclusiveInput();
-
-    // Every key consumes a pending prefix, including global and unbound keys.
-    const pending = keymaps.pending;
-    keymaps.pending = null;
-    if (!exclusive) {
-        if (key.matches(tb.Event.Key.escape, .{})) {
-            if (self.hooks.cancel()) return true;
-            if (self.ui.hidden) {
-                self.setHidden(false);
-                return true;
-            }
-            if (self.animations.keyboard_focus != null) {
-                self.setAnimationFocus(null);
-                return true;
-            }
-        }
-        if (keymaps.globalCallback(key)) |callback| {
-            _ = self.lua.getIndexRaw(zlua.registry_index, callback);
-            _ = self.callEvent(.{ .animation = animation, .fields = focus_box }, "keybind");
-            return true;
-        }
-    }
-
-    const mode = self.activeMode(focus_box) orelse return exclusive;
-    const map = &keymaps.maps.values()[mode.index];
-    if (keymaps.findNode(mode, key, pending)) |node| {
-        const binding = map.bindings.values()[node] orelse {
-            keymaps.pending = .{ .mode = mode, .node = node };
-            return true;
-        };
-
-        _ = self.lua.getIndexRaw(zlua.registry_index, binding.callback);
-        _ = self.callEvent(.{ .animation = animation, .fields = focus_box }, "keybind");
-        return true;
-    }
-    if (mode.target != .login) return true;
-    const printable = !key.mods.ctrl and !key.mods.alt and Terminal.isPrintable(key.codepoint);
-    return !map.text_input and printable and focus_box.?.focusedInput() != null;
 }

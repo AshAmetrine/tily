@@ -5,6 +5,7 @@ const Context = @import("Context.zig");
 const Scope = @import("Scope.zig");
 const stack = @import("stack.zig");
 const Lua = zlua.Lua;
+const Focus = @import("animation.zig").Focus;
 const Fields = @import("../Login.zig").Fields;
 const Terminal = @import("../terminal.zig");
 
@@ -73,9 +74,15 @@ const Map = struct {
 
 pub const State = struct {
     pub const Mode = struct {
-        target: enum { login, animation, exclusive },
+        target: union(enum) { login: ?Fields.Field, animation, exclusive },
         index: usize,
     };
+    pub const Route = struct {
+        fields: ?*Fields = null,
+        mode: ?Mode = null,
+        exclusive: bool = false,
+    };
+
     const Prefix = struct { mode: Mode, node: usize };
 
     allocator: std.mem.Allocator,
@@ -85,6 +92,21 @@ pub const State = struct {
     navigation: ?usize = null,
     exclusive: ?usize = null,
     pending: ?Prefix = null,
+
+    pub fn deinit(self: *State) void {
+        for (self.global.values) |slot| {
+            if (slot) |binding| self.freeBinding(binding);
+        }
+        for (self.maps.keys(), self.maps.values()) |name, *map| {
+            self.allocator.free(name);
+            if (map.label) |label| self.allocator.free(label);
+            for (map.bindings.values()) |slot| {
+                if (slot) |binding| self.freeBinding(binding);
+            }
+            map.bindings.deinit(self.allocator);
+        }
+        self.maps.deinit(self.allocator);
+    }
 
     fn register(self: *State, name: []const u8, label: ?[]const u8, text_input: bool) !void {
         try self.maps.ensureUnusedCapacity(self.allocator, 1);
@@ -130,18 +152,58 @@ pub const State = struct {
         if (binding.desc) |desc| self.allocator.free(desc);
     }
 
-    pub fn globalCallback(self: *const State, key: EventKey) ?i32 {
+    fn globalCallback(self: *const State, key: EventKey) ?i32 {
         if (!std.meta.eql(key.mods, EventKey.Modifiers{})) return null;
         const global = std.enums.fromInt(Key, key.codepoint) orelse return null;
         const binding = self.global.get(global) orelse return null;
         return binding.callback;
     }
 
+    pub fn resetPrefix(self: *State) void {
+        self.pending = null;
+    }
+
     pub fn getIndex(self: *const State, name: []const u8) ?usize {
         return self.maps.getIndex(name);
     }
 
-    pub fn findNode(self: *const State, mode: Mode, event: EventKey, pending: ?Prefix) ?usize {
+    pub fn modeLabel(self: *const State, index: usize) ?[]const u8 {
+        return self.maps.values()[index].label;
+    }
+
+    pub fn hasAlt(self: *const State, mode: Mode) bool {
+        return self.maps.values()[mode.index].has_alt;
+    }
+
+    pub fn accepts(self: *const State, mode: Mode, key: EventKey) bool {
+        return self.findNode(mode, key, self.pending) != null;
+    }
+
+    const Match = union(enum) { callback: i32, consumed, unbound };
+
+    pub fn match(self: *State, target: Route, key: EventKey) Match {
+        // Global and unbound keys also consume the pending prefix.
+        const prefix = self.pending;
+        self.resetPrefix();
+        if (!target.exclusive) {
+            if (self.globalCallback(key)) |ref| return .{ .callback = ref };
+        }
+        const active = target.mode orelse return if (target.exclusive) .consumed else .unbound;
+        const map = &self.maps.values()[active.index];
+        if (self.findNode(active, key, prefix)) |node| {
+            if (map.bindings.values()[node]) |binding| return .{ .callback = binding.callback };
+            self.pending = .{ .mode = active, .node = node };
+            return .consumed;
+        }
+        if (active.target != .login) return .consumed;
+        const printable = !key.mods.ctrl and !key.mods.alt and Terminal.isPrintable(key.codepoint);
+        if (!map.text_input and printable and target.fields.?.focusedInput() != null) {
+            return .consumed;
+        }
+        return .unbound;
+    }
+
+    fn findNode(self: *const State, mode: Mode, event: EventKey, pending: ?Prefix) ?usize {
         const key = normalize(event);
         const bindings = self.maps.values()[mode.index].bindings;
         if (pending) |prefix| {
@@ -153,24 +215,29 @@ pub const State = struct {
         return bindings.getIndex(.{ .parent = null, .key = key });
     }
 
+    pub fn route(self: *const State, fields: ?*Fields, animation: ?Focus) Route {
+        if (self.exclusive) |index| {
+            return .{
+                .mode = .{ .target = .exclusive, .index = index },
+                .exclusive = true,
+            };
+        }
+        if (animation) |focus| {
+            var target: Route = .{ .exclusive = focus.exclusive };
+            if (focus.keymap) |index| target.mode = .{ .target = .animation, .index = index };
+            return target;
+        }
+        const login = fields orelse return .{};
+        const index = self.loginMode(login) orelse return .{ .fields = login };
+        return .{
+            .fields = login,
+            .mode = .{ .target = .{ .login = login.focus }, .index = index },
+        };
+    }
+
     pub fn loginMode(self: *const State, fields: *Fields) ?usize {
         if (fields.focusedInput() == null) return self.navigation;
         return fields.keymap orelse self.initial;
-    }
-
-    pub fn deinit(self: *State) void {
-        for (self.global.values) |slot| {
-            if (slot) |binding| self.freeBinding(binding);
-        }
-        for (self.maps.keys(), self.maps.values()) |name, *map| {
-            self.allocator.free(name);
-            if (map.label) |label| self.allocator.free(label);
-            for (map.bindings.values()) |slot| {
-                if (slot) |binding| self.freeBinding(binding);
-            }
-            map.bindings.deinit(self.allocator);
-        }
-        self.maps.deinit(self.allocator);
     }
 };
 
@@ -307,16 +374,16 @@ fn listBindings(lua: *Lua, context: *Context) i32 {
 }
 
 fn get(lua: *Lua, context: *Context) i32 {
-    const maps = &context.keymaps.maps;
+    const state = &context.keymaps;
     const active = context.activeKeymapIndex();
-    stack.pushValue(lua, if (active) |i| maps.keys()[i] else null);
-    stack.pushValue(lua, if (active) |i| maps.values()[i].label else null);
+    stack.pushValue(lua, if (active) |i| state.maps.keys()[i] else null);
+    stack.pushValue(lua, if (active) |i| state.modeLabel(i) else null);
     return 2;
 }
 
 fn select(lua: *Lua, context: *Context) i32 {
     const state = &context.keymaps;
-    state.pending = null;
+    state.resetPrefix();
     if (lua.typeOf(1) == .nil and lua.getTop() == 1) {
         state.exclusive = null;
         return 0;
@@ -345,8 +412,8 @@ fn select(lua: *Lua, context: *Context) i32 {
         if (lua.getTop() > 1) lua.raiseErrorStr("keymap options require startup", .{});
         if (context.animations.keyboard_focus) |*focus| {
             focus.keymap = mode;
-        } else if (context.focusedFields()) |box| {
-            box.selectKeymap(mode);
+        } else if (context.focusedFields()) |fields| {
+            fields.selectKeymap(mode);
         }
     } else {
         lua.raiseErrorStr("tily.keymap.select is unavailable in this context", .{});

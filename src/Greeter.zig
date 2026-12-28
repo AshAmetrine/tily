@@ -127,15 +127,13 @@ fn wait(self: *Greeter) !?tb.Event {
 
     // Alt can arrive as Escape followed by a key. Only consume the second
     // event if it is already available and the active map accepts the chord.
-    const focus_box = if (context.loginHasFocus()) context.loginFields() else null;
-    const mode = context.activeMode(focus_box) orelse return event;
-    const keymaps = &context.keymaps;
-    if (!keymaps.maps.values()[mode.index].has_alt) return event;
+    const mode = context.inputRoute().mode orelse return event;
+    if (!context.keymaps.hasAlt(mode)) return event;
     const next = try tb.Event.peek(context.io, 0) orelse return event;
     if (next == .key and !next.key.mods.alt) {
         var alt = next.key;
         alt.mods.alt = true;
-        if (keymaps.findNode(mode, alt, keymaps.pending) != null) return .{ .key = alt };
+        if (context.keymaps.accepts(mode, alt)) return .{ .key = alt };
     }
     self.buffered_event = next;
     return event;
@@ -177,11 +175,13 @@ fn handleEvent(self: *Greeter, event: tb.Event) !void {
     if (was_hidden and !ui.hidden) return;
 
     try ui.prepareInput(context, self.anim.win);
-    const fields = if (context.loginHasFocus()) context.loginFields() else null;
-    if (!context.dispatchKey(key, self.anim, fields)) {
-        const inputs = fields orelse return;
-        ui.focusVisibleField(inputs);
-        if (try login.handle(&ui.layout.fields, key)) ui.requestLayout();
+    switch (context.dispatchKey(key, self.anim)) {
+        .ignored => return,
+        .handled => {},
+        .login => {
+            ui.focusVisibleField(login.fields);
+            if (try login.handle(&ui.layout.fields, key)) ui.requestLayout();
+        },
     }
     ui.requestRedraw();
 }

@@ -233,7 +233,7 @@ fn resolveFocus(self: *Ui, keymaps: *Keymaps, inputs: *Fields) bool {
         const current = inputs.focus orelse return false;
         if (self.usesBuiltinLayout() or self.layout.fields.contains(current)) return false;
     }
-    keymaps.pending = null;
+    keymaps.resetPrefix();
     if (inputs.focus == target) return false;
     inputs.setFocus(target);
     return true;

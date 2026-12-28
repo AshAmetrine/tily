@@ -525,7 +525,7 @@ fn focus(lua: *Lua, context: *Context) i32 {
 }
 
 fn focusActive(context: *Context, handle: *Handle, exclusive: bool) bool {
-    if (!context.allowsAnimationFocus() or context.hasExclusiveInput()) return false;
+    if (!context.allowsAnimationFocus() or context.inputRoute().exclusive) return false;
 
     const state = &context.animations;
     const selected = state.selected orelse return false;
