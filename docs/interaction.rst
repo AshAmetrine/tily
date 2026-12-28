@@ -119,6 +119,8 @@ The login remains pending until either function is called. Pressing ``Esc``
 also cancels the login unless an exclusive keymap is active or an animation
 has exclusive focus.
 
+Tily restores the previous interface when the hook ends.
+
 tily.timer
 ----------
 

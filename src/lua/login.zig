@@ -3,9 +3,10 @@ const zlua = @import("zlua");
 const Handle = @import("animation.zig").Handle;
 const Animation = @import("../Animation.zig");
 const Rect = @import("../terminal.zig").Rect;
+const Ui = @import("../Ui.zig");
 const Context = @import("Context.zig");
 const Scope = @import("Scope.zig");
-const canvas = @import("ui/canvas.zig");
+const canvas = @import("ui.zig").canvas;
 const stack = @import("stack.zig");
 const Lua = zlua.Lua;
 const log = std.log.scoped(.lua_login);
@@ -37,23 +38,23 @@ pub const scope: Scope = .{ .exports = &.{
 pub const Action = enum { start, cancel };
 
 const Presentation = struct {
+    ui: Ui.Snapshot,
     animation: ?*Handle,
     paused: bool,
-    hidden: bool,
     exclusive_keymap: ?usize,
 
-    fn save(context: *const Context) Presentation {
+    fn save(context: *Context) Presentation {
         return .{
+            .ui = context.ui.save(),
             .animation = context.animations.selected,
             .paused = context.animations.paused_at_ms != null,
-            .hidden = context.ui.hidden,
             .exclusive_keymap = context.keymaps.exclusive,
         };
     }
 
     fn restore(self: Presentation, context: *Context, animation: *Animation) !void {
         context.setAnimationFocus(null);
-        context.ui.hidden = self.hidden;
+        context.ui.restore(self.ui);
         context.keymaps.exclusive = self.exclusive_keymap;
         try context.animations.activate(animation, self.animation);
         context.animations.setPaused(self.paused);
@@ -80,6 +81,9 @@ pub const State = struct {
     pub fn notifyFailure(context: *Context, animation: *Animation, screen: Rect) !void {
         const state = &context.hooks;
         const hook = state.failure_hook orelse return;
+        const fields = context.login.?.fields;
+        const focus = fields.focus;
+        const keymap = fields.keymap;
         const presentation: Presentation = .save(context);
         const lua = context.lua;
         const top = lua.getTop();
@@ -95,8 +99,11 @@ pub const State = struct {
         lua.pushClosure(zlua.wrap(snapshot), 1);
         context.call(.{ .event = .{ .animation = animation } }, .{ .args = 2 }) catch |err| {
             log.err("on_failure: {s}", .{lua.toString(-1) catch @errorName(err)});
-            try presentation.restore(context, animation);
+            fields.setFocus(focus);
+            fields.selectKeymap(keymap);
+            return presentation.restore(context, animation);
         };
+        context.ui.discard(presentation.ui);
     }
 
     pub fn authenticate(context: *Context, animation: *Animation) bool {
@@ -123,13 +130,22 @@ pub const State = struct {
         return true;
     }
 
+    pub fn hasAction(self: *const State) bool {
+        const pending = self.pending orelse return false;
+        return pending.action != null;
+    }
+
     pub fn cancel(self: *State) bool {
         const pending = if (self.pending) |*pending| pending else return false;
         pending.action = .cancel;
         return true;
     }
 
-    pub fn poll(context: *Context, animation: *Animation, awaiting_session: bool) !?Action {
+    pub fn poll(
+        context: *Context,
+        animation: *Animation,
+        awaiting_session: bool,
+    ) !?Action {
         const pending = context.hooks.pending orelse return null;
         if (awaiting_session and pending.action == null) return null;
 

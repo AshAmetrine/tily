@@ -308,7 +308,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
         .context = &lua_context,
         .login = &login,
         .anim = &anim,
-        .options = config.animation,
+        .renderer = .init(config.animation, start_ms),
         .preview = preview,
         .state_dir = state_dir,
         .next_poll_ms = start_ms,

@@ -1,6 +1,7 @@
 const std = @import("std");
 const Layer = @import("../Layer.zig");
 const zlua = @import("zlua");
+const Ui = @import("../Ui.zig");
 const Fields = @import("../Login.zig").Fields;
 const Terminal = @import("../terminal.zig");
 const Rect = Terminal.Rect;
@@ -8,10 +9,10 @@ const Context = @import("Context.zig");
 const Scope = @import("Scope.zig");
 const stack = @import("stack.zig");
 const prompt = @import("ui/prompt.zig");
+const key_hints = @import("ui/key_hints.zig");
 const builtin_box = @import("ui/builtin_box.zig");
 pub const canvas = @import("ui/canvas.zig");
 const Lua = zlua.Lua;
-const log = std.log.scoped(.lua_ui);
 
 pub const scope: Scope = .{
     .exports = &.{
@@ -24,15 +25,22 @@ pub const scope: Scope = .{
                     .{ .name = "opts", .type = "tily.ui.AddOptions", .optional = true },
                 },
             } },
-            .doc = "Appends a UI component. Set opts.layer to place its draw callback.",
+            .doc = "Appends a component to the current interface. " ++
+                "Use ``opts.layer`` to specify the drawing layer.",
         },
         .{
             .name = "set",
             .callback = .withContext(set),
             .signature = .{ .function = .{
-                .params = &.{.{ .name = "components", .type = "tily.ui.Component[]" }},
+                .params = &.{.{ .name = "components", .type = "tily.ui.Component[]|nil" }},
             } },
-            .doc = "Replaces the stock UI with an ordered list of components.",
+            .doc = "Replaces the current UI. Pass ``nil`` to restore the default UI.",
+        },
+        .{
+            .name = "refresh_layout",
+            .callback = .withContext(refreshLayout),
+            .signature = .{ .function = .{} },
+            .doc = "Recalculates the layout before the next draw.",
         },
         .{
             .name = "focus",
@@ -62,7 +70,7 @@ pub const scope: Scope = .{
             .doc = "``echo`` indicates whether PAM expects a visible response. " ++
                 "Toggling the mask leaves it unchanged.",
         },
-        .{ .type = canvas.View.Autologin },
+        .{ .type = Ui.View.Autologin },
         .{
             .type = Layout,
             .doc = "Set ``collision`` to ``true`` to enable collisions with animations.",
@@ -156,7 +164,7 @@ pub const scope: Scope = .{
         .navigation = navigation_scope,
         .builtin = @as(Scope, .{ .scopes = Scope.named(.{
             .login_box = builtin_box.scope,
-            .key_hints = @import("ui/key_hints.zig").scope,
+            .key_hints = key_hints.scope,
         }) }),
     }),
 };
@@ -165,204 +173,78 @@ const navigation_scope: Scope = .{
     .exports = &.{ navigation(.left), navigation(.right), navigation(.up), navigation(.down) },
 };
 
-const Component = struct {
-    reference: i32,
-    layer: u8 = Layer.foreground,
-    layout: ?canvas.ResolvedLayout = null,
+pub const Component = struct {
+    context: *Context,
+    ref: i32,
+    number: u32,
 
-    fn pushCallback(self: Component, lua: *Lua, name: [:0]const u8) zlua.LuaType {
-        if (lua.getIndexRaw(zlua.registry_index, self.reference) != .table) {
-            return .nil;
-        }
-        const kind = stack.getRawField(lua, -1, name);
-        lua.remove(-2);
-        return kind;
-    }
-};
-
-pub const State = struct {
-    const base_layers: Layer.Set = blk: {
-        var layers: Layer.Set = .empty;
-        layers.set(Layer.scene);
-        layers.set(Layer.foreground);
-        break :blk layers;
-    };
-
-    allocator: std.mem.Allocator,
-    components: std.ArrayList(Component) = .empty,
-    layers: Layer.Set = .empty,
-    collisions: std.ArrayList(Rect) = .empty,
-    login_box: @import("../Ui/LoginBox.zig") = .{},
-    style: canvas.View.Style = .{},
-    stock: bool = true,
-    fallback: bool = false,
-    hidden: bool = false,
-    dirty: bool = true,
-    refresh_interval_ms: ?i64 = null,
-    fields: Fields.FieldList = .{},
-    pending_focus: ?Fields.Field = null,
-    stock_box: Rect = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
-    canvas_ref: ?i32 = null,
-
-    pub fn deinit(self: *State) void {
-        self.components.deinit(self.allocator);
-        self.collisions.deinit(self.allocator);
+    pub fn clone(self: Component) Component {
+        const lua = self.context.lua;
+        _ = lua.getIndexRaw(zlua.registry_index, self.ref);
+        var copy = self;
+        copy.ref = lua.ref(zlua.registry_index);
+        return copy;
     }
 
-    pub fn showStock(self: *const State) bool {
-        return self.stock or self.fallback;
+    pub fn deinit(self: Component) void {
+        self.context.lua.unref(zlua.registry_index, self.ref);
     }
 
-    pub fn nextRefresh(self: *const State, last_refresh_ms: i64, next_draw_ms: i64) ?i64 {
-        if (self.hidden) return null;
-        const interval = self.refresh_interval_ms orelse return null;
-        return @max(last_refresh_ms + interval, next_draw_ms);
+    pub fn resolve(self: Component, frame: canvas.LayoutFrame) !?canvas.ResolvedLayout {
+        const lua = self.context.lua;
+        const top = lua.getTop();
+        defer lua.setTop(top);
+        return resolveLayout(self, frame) catch |err|
+            self.reportFailure("layout", err);
     }
 
-    fn resetLayout(self: *State, view: canvas.View) !void {
-        self.layers = .empty;
-        self.fields = .{};
-        self.collisions.clearRetainingCapacity();
-        if (!self.showStock()) return;
-
-        self.layers = base_layers;
-        const bounds = self.stock_box;
-        const layout = self.login_box.resolve(view, bounds);
-        self.fields = layout.fields;
-        if (layout.collision) {
-            try self.collisions.append(self.allocator, bounds);
-        }
-    }
-
-    fn clearComponents(self: *State, lua: *Lua) void {
-        for (self.components.items) |component| lua.unref(zlua.registry_index, component.reference);
-        self.components.clearRetainingCapacity();
-    }
-
-    fn disable(self: *State, lua: *Lua, callback: []const u8, index: usize, err: anyerror) void {
+    fn reportFailure(
+        self: Component,
+        callback: []const u8,
+        err: anyerror,
+    ) error{ComponentFailed} {
         const message = if (err == error.LuaRuntime)
-            lua.toString(-1) catch @errorName(err)
+            self.context.lua.toString(-1) catch @errorName(err)
         else
             @errorName(err);
-        log.err("component {d} {s}: {s}; using stock layout", .{ index + 1, callback, message });
-        self.clearComponents(lua);
-        self.stock = true;
+        std.log.scoped(.lua_ui).err("component {d} {s}: {s}; using built-in layout", .{
+            self.number, callback, message,
+        });
+        self.context.callbackFailed();
+        return error.ComponentFailed;
     }
 
-    fn resolveFocus(self: *State, context: *Context, box: *Fields) void {
-        const fields = self.fields.items();
-        if (self.pending_focus) |id| {
-            if (fields.len == 0) return;
-            box.setFocus(if (self.fields.contains(id)) id else fields[0]);
-            self.pending_focus = null;
-        } else {
-            const id = box.focus orelse return;
-            if (self.showStock() or self.fields.contains(id)) return;
-            box.setFocus(if (fields.len != 0) fields[0] else null);
-        }
-        context.keymaps.pending = null;
-    }
+    pub fn draw(self: Component, frame: canvas.Frame) !void {
+        const callback = @tagName(frame.pass);
+        const lua = self.context.lua;
+        const top = lua.getTop();
+        defer lua.setTop(top);
 
-    pub fn rebuild(
-        self: *State,
-        lua: *Lua,
-        context: *Context,
-        screen: Rect,
-        view: canvas.View,
-        required: ?Fields.Field,
-    ) !void {
-        defer if (view.autologin == null) self.resolveFocus(context, view.fields);
-        self.dirty = false;
-        self.refresh_interval_ms = null;
-        const was_fallback = self.fallback;
-        self.fallback = false;
-        self.stock_box = self.login_box.layout(screen);
-        try self.resetLayout(view);
-
-        const layout_frame: canvas.LayoutFrame = .{ .screen = screen, .view = view, .box = self.stock_box };
-
-        for (self.components.items, 0..) |*component, index| {
-            const top = lua.getTop();
-            defer lua.setTop(top);
-            component.layout = resolve(context, component.*, layout_frame) catch |err| {
-                self.disable(lua, "layout", index, err);
-                context.callbackFailed();
-                return self.resetLayout(view);
-            };
-            const layout = component.layout orelse continue;
-            self.layers.setUnion(base_layers);
-            self.layers.set(component.layer);
-            if (layout.collision) {
-                try self.collisions.append(self.allocator, layout.bounds);
-            }
-            if (view.autologin != null) continue;
-            for (layout.fields.items()) |id| {
-                if (view.fieldAvailable(id)) self.fields.append(id);
-            }
-        }
-
-        if (self.stock or view.autologin != null) return;
-        const id = required orelse return;
-        if (self.fields.contains(id)) return;
-
-        self.fallback = true;
-        if (!was_fallback) {
-            log.warn("custom UI omitted {s}; using stock layout", .{@tagName(id)});
-        }
-        return self.resetLayout(view);
-    }
-
-    pub fn draw(
-        self: *State,
-        lua: *Lua,
-        context: *Context,
-        view: canvas.View,
-        layer: u8,
-    ) bool {
-        if (self.hidden or self.fallback or !self.layers.isSet(layer)) return true;
-        for (self.components.items, 0..) |*component, index| {
-            const layout = if (component.layout) |*layout| layout else continue;
-            for (std.enums.values(canvas.Pass)) |pass| {
-                const pass_layer = switch (pass) {
-                    .draw_scene => Layer.scene,
-                    .draw_foreground => Layer.foreground,
-                    .draw => component.layer,
-                };
-                if (layer != pass_layer) continue;
-
-                const callback = @tagName(pass);
-                const top = lua.getTop();
-                defer lua.setTop(top);
-                if (component.pushCallback(lua, callback) == .nil) continue;
-                canvas.push(lua, context);
-                pushLoginState(lua, view);
-                stack.pushValue(lua, layout.bounds);
-
-                const frame: canvas.Frame = .{
-                    .terminal_color = context.terminal_color,
-                    .layout = layout,
-                    .pass = pass,
-                    .view = view,
-                };
-                context.call(.{ .draw = &frame }, .{ .args = 3 }) catch |err| {
-                    self.disable(lua, callback, index, err);
-                    self.dirty = true;
-                    context.callbackFailed();
-                    return false;
-                };
-            }
-        }
-        return true;
+        if (pushCallback(lua, self.ref, callback) == .nil) return;
+        canvas.push(lua, self.context);
+        pushLoginState(lua, frame.view.?);
+        stack.pushValue(lua, frame.layout.bounds);
+        self.context.call(.{ .draw = &frame }, .{ .args = 3 }) catch |err|
+            return self.reportFailure(callback, err);
     }
 };
 
+fn pushCallback(lua: *Lua, ref: i32, name: [:0]const u8) zlua.LuaType {
+    if (lua.getIndexRaw(zlua.registry_index, ref) != .table) {
+        return .nil;
+    }
+    const kind = stack.getRawField(lua, -1, name);
+    lua.remove(-2);
+    return kind;
+}
+
 fn hide(_: *Lua, context: *Context) i32 {
-    context.ui.hidden = true;
+    context.setHidden(true);
     return 0;
 }
 
 fn show(_: *Lua, context: *Context) i32 {
-    context.ui.hidden = false;
+    context.setHidden(false);
     return 0;
 }
 
@@ -373,8 +255,8 @@ fn validateComponent(lua: *Lua, index: i32, position: c_int) void {
     if (stack.rawFieldType(lua, index, "layout") != .function) {
         lua.raiseErrorStr("UI component %d: layout must be a function", .{position});
     }
-    for (std.enums.values(canvas.Pass)) |pass| {
-        const name = @tagName(pass);
+    const optional = comptime std.meta.fieldNames(canvas.Pass);
+    for (optional) |name| {
         switch (stack.rawFieldType(lua, index, name)) {
             .nil, .function => {},
             else => lua.raiseErrorStr("UI component %d: %s must be a function", .{
@@ -384,8 +266,14 @@ fn validateComponent(lua: *Lua, index: i32, position: c_int) void {
     }
 }
 
+fn requireMutable(lua: *Lua, context: *Context, comptime name: []const u8) void {
+    if (context.phase == .layout or context.phase == .draw) {
+        lua.raiseErrorStr(name ++ " is unavailable during layout or drawing", .{});
+    }
+}
+
 fn add(lua: *Lua, context: *Context) i32 {
-    _ = context.requireStartup(lua, "tily.ui.add");
+    requireMutable(lua, context, "tily.ui.add");
     validateComponent(lua, 1, 1);
     const layer = switch (lua.typeOf(2)) {
         .none, .nil => Layer.foreground,
@@ -398,18 +286,28 @@ fn add(lua: *Lua, context: *Context) i32 {
         },
         else => lua.raiseErrorStr("tily.ui.add expects an options table", .{}),
     };
-    const state = &context.ui;
-    state.components.ensureUnusedCapacity(state.allocator, 1) catch
-        lua.raiseErrorStr("tily.ui.add: out of memory", .{});
-    state.components.appendAssumeCapacity(.{
-        .reference = stack.refValue(lua, 1),
+    const item: Component = .{
+        .context = context,
+        .ref = stack.refValue(lua, 1),
+        .number = @intCast(context.ui.scriptCount() + 1),
+    };
+    context.ui.append(.{
+        .kind = .{ .script = item },
         .layer = layer,
-    });
+    }) catch {
+        item.deinit();
+        lua.raiseErrorStr("tily.ui.add: out of memory", .{});
+    };
     return 0;
 }
 
 fn set(lua: *Lua, context: *Context) i32 {
-    _ = context.requireStartup(lua, "tily.ui.set");
+    requireMutable(lua, context, "tily.ui.set");
+    const state = &context.ui;
+    if (lua.typeOf(1) == .nil) {
+        state.set(null);
+        return 0;
+    }
     const invalid_list = "tily.ui.set expects a list of components";
     if (lua.typeOf(1) != .table) lua.raiseErrorStr(invalid_list, .{});
 
@@ -424,15 +322,26 @@ fn set(lua: *Lua, context: *Context) i32 {
     }
     if (seen != count) lua.raiseErrorStr(invalid_list, .{});
 
-    const state = &context.ui;
-    state.components.ensureTotalCapacity(state.allocator, count) catch
+    const components = state.allocator.alloc(Ui.Component, count) catch
         lua.raiseErrorStr("tily.ui.set: out of memory", .{});
-    state.clearComponents(lua);
-    for (0..count) |i| {
-        _ = lua.getIndexRaw(1, @intCast(i + 1));
-        state.components.appendAssumeCapacity(.{ .reference = lua.ref(zlua.registry_index) });
+    for (components, 1..) |*component, i| {
+        _ = lua.getIndexRaw(1, @intCast(i));
+        const item: Component = .{
+            .context = context,
+            .ref = lua.ref(zlua.registry_index),
+            .number = @intCast(i),
+        };
+        component.* = .{ .kind = .{ .script = item } };
     }
-    state.stock = false;
+    state.set(components);
+    return 0;
+}
+
+fn refreshLayout(lua: *Lua, context: *Context) i32 {
+    if (context.phase == .layout or context.phase == .draw)
+        lua.raiseErrorStr("tily.ui.refresh_layout is unavailable during layout or drawing", .{});
+    // The current entries remain valid until the next frame, even during a tick.
+    context.ui.refreshAt(.layout, 0);
     return 0;
 }
 
@@ -440,12 +349,7 @@ fn focus(lua: *Lua, context: *Context) i32 {
     if (context.phase == .layout or context.phase == .draw)
         lua.raiseErrorStr("tily.ui.focus is unavailable during layout or drawing", .{});
     const id = canvas.fieldId(lua, 1) orelse lua.raiseErrorStr("unknown login field", .{});
-    const ui = &context.ui;
-    ui.pending_focus = id;
-    if (context.loginFields()) |box| {
-        if (!ui.dirty) ui.resolveFocus(context, box);
-    }
-    ui.dirty = true;
+    context.ui.requestFocus(context, id);
     return 0;
 }
 
@@ -453,12 +357,17 @@ fn navigation(comptime direction: Fields.Direction) Scope.Export {
     const name = @tagName(direction);
     const Callback = struct {
         fn call(lua: *Lua, context: *Context) i32 {
-            _ = lua;
             const inputs = context.focusedFields() orelse return 0;
+            context.ui.prepareInput(context, context.phase.event.animation.win) catch |err|
+                lua.raiseErrorStr("tily.ui.navigation." ++ name ++ ": %s", .{@errorName(err).ptr});
             const mode = context.keymaps.loginMode(inputs);
-            const previous = inputs.focus;
-            inputs.navigate(&context.ui.fields, direction);
-            if (inputs.focus != previous) inputs.selectKeymap(mode);
+            const focus_before = inputs.focus;
+            context.ui.focusVisibleField(inputs);
+            inputs.navigate(&context.ui.layout.fields, direction);
+            if (inputs.focus != focus_before) {
+                inputs.selectKeymap(mode);
+                context.ui.requestLayout();
+            }
             return 0;
         }
     };
@@ -481,17 +390,13 @@ const Layout = struct {
     fields: []const Fields.Field = &.{},
 };
 
-fn resolve(
-    context: *Context,
-    component: Component,
-    frame: canvas.LayoutFrame,
-) !?canvas.ResolvedLayout {
-    const lua = context.lua;
-    if (component.pushCallback(lua, "layout") == .nil) return error.ExpectedLayoutFunction;
+fn resolveLayout(item: Component, frame: canvas.LayoutFrame) !?canvas.ResolvedLayout {
+    const lua = item.context.lua;
+    if (pushCallback(lua, item.ref, "layout") == .nil) return error.ExpectedLayoutFunction;
     const screen = frame.screen;
     stack.pushValue(lua, screen);
     pushLoginState(lua, frame.view);
-    try context.call(.{ .layout = &frame }, .{ .args = 2, .results = 1 });
+    try item.context.call(.{ .layout = &frame }, .{ .args = 2, .results = 1 });
     switch (lua.typeOf(-1)) {
         .nil => return null,
         .table => {},
@@ -552,17 +457,17 @@ const Prompt = struct {
 const LoginState = struct {
     focus: ?Fields.Field,
     prompt: ?Prompt,
-    autologin: ?canvas.View.Autologin,
+    autologin: ?Ui.View.Autologin,
 };
 
 fn pushLoginState(lua: *Lua, view: canvas.View) void {
-    const box = view.fields;
+    const inputs = view.fields;
     stack.pushValue(lua, LoginState{
-        .focus = box.focus,
-        .prompt = if (box.prompt) |question| .{
+        .focus = inputs.focus,
+        .prompt = if (inputs.prompt) |question| .{
             .label = question.label(),
             .echo = question.echo,
-            .has_input = box.response.input.items.len != 0,
+            .has_input = inputs.hasResponse(),
         } else null,
         .autologin = view.autologin,
     });

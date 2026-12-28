@@ -125,7 +125,7 @@ pub const State = struct {
         const due_ms = time.nowMs(context.io);
         while (self.earliest()) |timer| {
             if (timer.deadline_ms > due_ms) break;
-            context.ui.dirty = true;
+            context.ui.requestRedraw();
 
             // Keep the timer alive during the callback.
             _ = lua.getIndexRaw(zlua.registry_index, timer.reference.?);

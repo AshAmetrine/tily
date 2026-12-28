@@ -35,7 +35,9 @@ fn action(
         fn call(_: *zlua.Lua, context: *Context) i32 {
             const fields = context.focusedFields() orelse return 0;
             const input = fields.focusedInput() orelse return 0;
+            const had_input = fields.hasResponse();
             method(input);
+            if (fields.hasResponse() != had_input) context.ui.requestLayout();
             return 0;
         }
     };

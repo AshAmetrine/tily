@@ -2,7 +2,6 @@ const std = @import("std");
 const Lua = @import("zlua").Lua;
 const log = std.log.scoped(.tily);
 const setup = @import("lua/setup.zig");
-pub const UiCanvas = @import("lua/ui.zig").canvas;
 pub const Config = @import("Config.zig");
 pub const Context = @import("lua/Context.zig");
 pub const Scope = @import("lua/Scope.zig");
@@ -64,6 +63,7 @@ pub fn runInitFile(
         log.err("{s}", .{message});
         return err;
     };
+    context.ui.setDefaultFromStartup();
     return startup.config;
 }
 

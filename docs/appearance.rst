@@ -213,6 +213,34 @@ To display a clock in the bottom-right corner of the screen:
 Canvas coordinates are relative to the component's bounds.
 Return ``nil`` from ``layout`` to hide the component.
 
+.. lua:autofunction:: tily.ui.refresh_layout
+
+Call ``tily.ui.refresh_layout()`` when a callback changes a value used by
+``layout``.
+
+.. code-block:: lua
+
+   local visible = true
+   tily.keymap.set("F5", function()
+       visible = not visible
+       tily.ui.refresh_layout()
+   end)
+
+   tily.ui.add({
+       layout = function(screen)
+           if visible then
+               return { bounds = { x = 0, y = 0, width = screen.width, height = 1 } }
+           end
+       end,
+       draw = function(canvas)
+           canvas:text(0, 0, "Press F5 to hide this message")
+       end,
+   })
+
+System readings such as ``tily.system.date()`` request periodic refreshes
+automatically. Reading the time in ``draw`` refreshes the contents. Reading
+it in ``layout`` also recalculates the layout.
+
 .. lua:autoclass:: tily.ui.Component
    :members:
    :undoc-members:
@@ -239,7 +267,18 @@ To display only the built-in login box without key hints:
        tily.ui.builtin.login_box,
    })
 
-Calling ``tily.ui.set()`` replaces all previously added components.
+``tily.ui.set(nil)`` restores the interface defined by your configuration.
+If no custom interface is defined, Tily uses the built-in layout.
+
+.. code-block:: lua
+
+   tily.keymap.set("F5", function()
+       tily.ui.set({ tily.ui.builtin.login_box })
+   end)
+   tily.keymap.set("F6", function() tily.ui.set(nil) end)
+
+If a required login field is missing, Tily falls back to the built-in layout.
+You cannot call ``tily.ui.set()`` or ``tily.ui.add()`` during layout or drawing.
 
 .. lua:autofunction:: tily.ui.focus
 
@@ -372,6 +411,7 @@ To toggle key hints with ``F1``:
 
    tily.keymap.set("F1", function()
        visible = not visible
+       tily.ui.refresh_layout()
    end, { desc = "Toggle hints" })
 
    tily.ui.set({

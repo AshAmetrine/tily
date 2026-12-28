@@ -32,21 +32,16 @@ pub const scope: Scope = .{
     },
 };
 
-fn hintRow(context: *const Context, screen: Rect) ?Rect {
+pub fn hintRow(builtin: bool, frame: canvas.LayoutFrame) ?Rect {
+    const screen = frame.screen;
     if (screen.height == 0) return null;
-    if (context.ui.stock and context.ui.stock_box.y == screen.y) return null;
+    if (builtin and frame.box.y == screen.y) return null;
     return .{ .x = screen.x, .y = screen.y, .width = screen.width, .height = 1 };
 }
 
-pub fn drawStock(context: *const Context, screen: Rect) !void {
-    const row = hintRow(context, screen) orelse return;
-    _ = try drawHints(&context.keymaps, row, true);
-}
-
 fn layout(lua: *Lua, context: *Context) i32 {
-    if (context.phase != .layout) lua.raiseErrorStr(name ++ ".layout needs a UI layout callback", .{});
-    const frame = context.phase.layout;
-    if (hintRow(context, frame.screen)) |row| {
+    const frame = context.requireLayout(lua, name ++ ".layout");
+    if (hintRow(context.ui.usesBuiltinInterface(), frame.*)) |row| {
         if (drawHints(&context.keymaps, row, false) catch unreachable) {
             pushValue(lua, .{ .bounds = row });
             return 1;
@@ -57,14 +52,13 @@ fn layout(lua: *Lua, context: *Context) i32 {
 }
 
 fn drawForeground(lua: *Lua, context: *Context) i32 {
-    if (context.phase != .draw) lua.raiseErrorStr(name ++ ".draw_foreground needs a UI draw callback", .{});
-    const frame = context.phase.draw;
+    const frame = context.requireDraw(lua, name ++ ".draw_foreground");
     _ = drawHints(&context.keymaps, frame.layout.bounds, true) catch |err|
         lua.raiseErrorStr(name ++ ".draw_foreground: %s", .{@errorName(err).ptr});
     return 0;
 }
 
-fn drawHints(keymaps: *const Keymap.State, row: Rect, render: bool) !bool {
+pub fn drawHints(keymaps: *const Keymap.State, row: Rect, render: bool) !bool {
     if (row.height == 0) return false;
 
     var x: u31 = 0;

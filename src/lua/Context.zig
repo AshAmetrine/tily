@@ -11,7 +11,7 @@ const Config = @import("../Config.zig");
 const anim = @import("animation.zig");
 const Login = @import("../Login.zig");
 const Fields = Login.Fields;
-const Ui = @import("ui.zig").State;
+const Ui = @import("../Ui.zig");
 const canvas = @import("ui/canvas.zig");
 const keymap = @import("keymap.zig");
 const Lua = zlua.Lua;
@@ -35,7 +35,6 @@ pub const Phase = union(enum) {
     startup: *Startup,
     event: Event,
     layout: *const canvas.LayoutFrame,
-    update,
     draw: *const canvas.Frame,
 };
 
@@ -52,6 +51,7 @@ login: ?*const Login = null,
 hooks: LoginHooks = .{},
 commands: ?*Commands = null,
 ui: Ui,
+canvas_ref: ?i32 = null,
 
 /// Lua closures borrow self until deinit. Keep it at a stable address.
 pub fn init(
@@ -86,6 +86,7 @@ pub fn init(
 
 pub fn deinit(self: *Context) void {
     self.commands = null;
+    if (self.hooks.pending) |pending| self.ui.discard(pending.presentation.ui);
     self.ui.deinit();
     self.lua.deinit();
     self.keymaps.deinit();
@@ -117,18 +118,19 @@ pub fn focusedFields(self: *const Context) ?*Fields {
     return if (self.phase == .event) self.phase.event.fields else null;
 }
 
+pub fn requestRefresh(self: *Context, interval_ms: i64) void {
+    if (self.ui.hidden) return;
+    const phase: Ui.Refresh = switch (self.phase) {
+        .layout => .layout,
+        .draw => |frame| if (frame.view != null) .draw else return,
+        else => return,
+    };
+    self.ui.refreshAt(phase, time.nowMs(self.io) + interval_ms);
+}
+
 pub fn loginFields(self: *const Context) ?*Fields {
     const login = self.login orelse return null;
     return login.inputFields();
-}
-
-pub fn requestRefresh(self: *Context, interval_ms: i64) void {
-    switch (self.phase) {
-        .layout => {},
-        .draw => |frame| if (frame.view == null) return,
-        else => return,
-    }
-    self.ui.refresh_interval_ms = @min(self.ui.refresh_interval_ms orelse interval_ms, interval_ms);
 }
 
 pub fn loginHasFocus(self: *const Context) bool {
@@ -146,11 +148,18 @@ pub fn allowsAnimationFocus(self: *const Context) bool {
     return login.isIdle() or self.hooks.pending != null;
 }
 
+pub fn setHidden(self: *Context, hidden: bool) void {
+    self.ui.setHidden(hidden, self.phase == .layout);
+}
+
 pub fn setAnimationFocus(self: *Context, focus: ?anim.Focus) void {
     if (std.meta.eql(self.animations.keyboard_focus, focus)) return;
+    if (focus != null) {
+        if (self.login) |login| login.fields.selectKeymap(null);
+    }
     self.animations.keyboard_focus = focus;
     self.keymaps.pending = null;
-    self.ui.dirty = true;
+    self.ui.requestRedraw();
 }
 
 pub fn activeMode(self: *const Context, focus_box: ?*Fields) ?keymap.State.Mode {
@@ -179,7 +188,7 @@ pub fn callbackFailed(self: *Context) void {
 
     if (self.animations.hasExclusiveFocus()) self.setAnimationFocus(null);
     self.keymaps.exclusive = null;
-    self.ui.hidden = false;
+    self.setHidden(false);
 }
 
 pub fn requireStartup(self: *Context, lua: *Lua, comptime name: []const u8) *Startup {
@@ -221,7 +230,7 @@ pub fn dispatchKey(
         if (key.matches(tb.Event.Key.escape, .{})) {
             if (self.hooks.cancel()) return true;
             if (self.ui.hidden) {
-                self.ui.hidden = false;
+                self.setHidden(false);
                 return true;
             }
             if (self.animations.keyboard_focus != null) {

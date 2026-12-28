@@ -79,7 +79,7 @@ pub const State = struct {
     }
 
     fn call(context: *Context, animation: *Animation, callback: i32) void {
-        context.ui.dirty = true;
+        context.ui.requestRedraw();
         const lua = context.lua;
         _ = lua.getIndexRaw(zlua.registry_index, callback);
         _ = context.callEvent(.{ .animation = animation }, "idle");

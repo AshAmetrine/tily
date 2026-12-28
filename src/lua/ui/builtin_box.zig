@@ -1,5 +1,5 @@
 const zlua = @import("zlua");
-const LoginBox = @import("../../Ui/LoginBox.zig");
+const LoginBox = @import("../../Ui.zig").LoginBox;
 const Terminal = @import("../../terminal.zig");
 const Context = @import("../Context.zig");
 const Scope = @import("../Scope.zig");

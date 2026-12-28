@@ -10,7 +10,7 @@ const Rect = Terminal.Rect;
 const Lua = zlua.Lua;
 const snapshot_attributes = "tily.ui.SnapshotAttributes";
 
-pub const View = @import("../../Ui/View.zig");
+pub const View = @import("../../Ui.zig").View;
 
 pub const LayoutFrame = struct {
     box: Rect,
@@ -20,7 +20,7 @@ pub const LayoutFrame = struct {
 
 pub const Pass = enum { draw_scene, draw_foreground, draw };
 
-pub const ResolvedLayout = @import("../../Ui/Layout.zig").Item;
+pub const ResolvedLayout = @import("../../Ui.zig").Layout.Item;
 
 pub const Frame = struct {
     terminal_color: *Terminal.Color,
@@ -102,13 +102,13 @@ fn method(
 }
 
 pub fn push(lua: *Lua, context: *Context) void {
-    if (context.ui.canvas_ref) |ref| {
+    if (context.canvas_ref) |ref| {
         _ = lua.getIndexRaw(zlua.registry_index, ref);
         return;
     }
 
     Scope.push(.{ .exports = &methods }, lua, context);
-    context.ui.canvas_ref = stack.refValue(lua, -1);
+    context.canvas_ref = stack.refValue(lua, -1);
 }
 
 pub fn fieldId(lua: *Lua, index: i32) ?Fields.Field {
