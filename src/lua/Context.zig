@@ -51,7 +51,6 @@ login_idle: bool = true,
 login: LoginHooks = .{},
 login_box: ?*LoginBox = null,
 builtin_box: LoginBox.LayoutOptions = .{},
-buffered_event: ?tb.Event = null,
 commands: ?*Commands = null,
 ui: Ui,
 
@@ -212,31 +211,6 @@ pub fn syncEditor(self: *Context, box: *LoginBox) void {
     keymaps.pending = null;
     if (keymaps.editor) |input| input.keymap = null;
     keymaps.editor = editor;
-}
-
-pub fn nextEvent(self: *Context, timeout_ms: u31) !?tb.Event {
-    const io = self.io;
-    const event = self.buffered_event orelse
-        try tb.Event.peek(io, timeout_ms) orelse return null;
-    self.buffered_event = null;
-    if (event != .key or !event.key.matches(tb.Event.Key.escape, .{})) return event;
-
-    // Alt characters arrive as Esc followed by a character. Never wait for a
-    // second key or consume it unless the active map accepts the combination.
-    const focus_box = if (self.loginHasFocus()) self.login_box else null;
-    const mode = self.activeMode(focus_box) orelse return event;
-    const keymaps = &self.keymaps;
-    if (!keymaps.maps.values()[mode.index].has_alt) return event;
-    const next = try tb.Event.peek(io, 0) orelse return event;
-    if (next == .key and !next.key.mods.alt) {
-        var alt = next.key;
-        alt.mods.alt = true;
-        if (keymaps.findNode(mode, alt, keymaps.pending) != null) {
-            return .{ .key = alt };
-        }
-    }
-    self.buffered_event = next;
-    return event;
 }
 
 pub fn dispatchKey(

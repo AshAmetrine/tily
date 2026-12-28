@@ -8,14 +8,13 @@ const time = @import("time.zig");
 const Terminal = @import("terminal.zig");
 const Rect = Terminal.Rect;
 const Animation = @import("Animation.zig");
-const Layer = @import("Layer.zig");
+const Greeter = @import("Greeter.zig");
 const locale = @import("Locale.zig");
 const Login = @import("Login.zig");
 const LoginBox = @import("LoginBox.zig");
 const LoginState = @import("LoginState.zig");
 const Commands = @import("Commands.zig");
 const lua = @import("lua.zig");
-const key_hints = @import("lua/ui/key_hints.zig");
 
 pub fn main(init: std.process.Init) !void {
     try zgsld.dispatch(init, .{
@@ -242,7 +241,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
     defer tb.shutdown() catch {};
     try terminal_color.apply();
 
-    var screen: Rect = .{ .x = 0, .y = 0, .width = try tb.width(), .height = try tb.height() };
+    const screen: Rect = .{ .x = 0, .y = 0, .width = try tb.width(), .height = try tb.height() };
 
     var seed: u64 = undefined;
     init.io.random(std.mem.asBytes(&seed));
@@ -301,240 +300,25 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
     defer login.deinit();
     try login.requestAutologin(&login_box);
 
-    const login_poll_ms = 100;
-    const tick_rate = config.animation.tick_rate;
-    const draw_rate = @min(tick_rate, config.animation.max_fps orelse tick_rate);
-    const tick_delay_ms: i64 = @divCeil(std.time.ms_per_s, tick_rate);
-    const draw_delay_ms: i64 = @divCeil(std.time.ms_per_s, draw_rate);
     const start_ms = time.nowMs(init.io);
     lua_context.timers.start(start_ms);
-    const idle = &lua_context.idle;
-    idle.start(start_ms);
-    var next_tick_ms = start_ms + tick_delay_ms;
-    var next_draw_ms = start_ms;
-    var last_system_refresh_ms = start_ms;
-    const vt = detect: {
-        const fds = tb.getFDs() catch break :detect null;
-        const number = zgsld.vt.current(fds.tty_fd, init.environ_map) catch break :detect null;
-        break :detect .{ .fd = fds.tty_fd, .number = number };
+    lua_context.idle.start(start_ms);
+    var greeter: Greeter = .{
+        .context = &lua_context,
+        .login = &login,
+        .anim = &anim,
+        .login_box = &login_box,
+        .options = config.animation,
+        .preview = preview,
+        .state_dir = state_dir,
+        .next_poll_ms = start_ms,
+        .vt = detect: {
+            const fds = tb.getFDs() catch break :detect null;
+            const number = zgsld.vt.current(fds.tty_fd, init.environ_map) catch break :detect null;
+            break :detect .{ .fd = fds.tty_fd, .number = number };
+        },
     };
-    var vt_active = true;
-    var next_poll_ms = start_ms;
-    var animation_pending: bool = false;
-    var failure_pending: bool = false;
-    var refresh = false;
-
-    const ui = &lua_context.ui;
-
-    while (true) {
-        const login_now_ms = time.nowMs(init.io);
-        const was_cancelling = login.state == .cancelling;
-        const login_update = try login.update(&login_box, login_now_ms);
-        if (login_update != .unchanged) {
-            if (was_cancelling and login.state == .idle) {
-                if (login_box.focusedInput()) |input| input.keymap = lua_context.keymaps.navigation;
-            }
-            ui.dirty = true;
-        }
-        switch (login_update) {
-            .auth_failed => failure_pending = lua_context.login.reject(),
-            .authenticated => {
-                if (!lua.Context.LoginHooks.authenticate(&lua_context, &anim)) {
-                    try login.startSession(&login_box);
-                }
-            },
-            .accepted => {
-                if (login.autologin == .active) return;
-                if (state_dir) |dir| {
-                    const username = login.username.?;
-                    const session = login_box.sessions.current().?;
-                    LoginState.save(dir, init.io, init.gpa, username, session.id) catch |err| {
-                        std.log.warn("Unable to save login state ({t})", .{err});
-                    };
-                }
-                return;
-            },
-            else => {},
-        }
-        if (try login.advanceAutologin(&login_box, login_now_ms)) ui.dirty = true;
-        if (try lua.Context.LoginHooks.poll(
-            &lua_context,
-            &anim,
-            login.state == .awaiting_session,
-        )) |action| {
-            switch (action) {
-                .start => try login.startSession(&login_box),
-                .cancel => try login.cancel(&login_box),
-            }
-            ui.dirty = true;
-        }
-        lua_context.login_idle = login.state == .idle;
-        if (!lua_context.allowsAnimationFocus()) lua_context.setAnimationFocus(null);
-        lua_context.timers.dispatch(&lua_context, &anim);
-        const now_ms = time.nowMs(init.io);
-        const idle_due = vt_active and idle.isDue(now_ms);
-        if (now_ms >= next_poll_ms or idle_due) {
-            commands.poll() catch |err| {
-                std.log.err("Lost ownership of a command child: {t}", .{err});
-            };
-            if (vt) |tty| {
-                const active = zgsld.vt.active(init.io, tty.fd) catch tty.number;
-                const was_active = vt_active;
-                vt_active = active == tty.number;
-                if (!was_active and vt_active) {
-                    lua.Context.IdleState.reset(&lua_context, &anim, now_ms);
-                    try tb.invalidate();
-                    ui.dirty = true;
-                }
-            }
-            next_poll_ms = now_ms + login_poll_ms;
-        }
-        if (idle_due and vt_active) {
-            lua.Context.IdleState.dispatch(&lua_context, &anim, now_ms);
-        }
-        const drawable = !screen.isEmpty();
-        const can_render = vt_active and drawable;
-        if (ui.nextRefresh(last_system_refresh_ms, next_draw_ms)) |refresh_ms| {
-            if (can_render and now_ms >= refresh_ms) {
-                last_system_refresh_ms = now_ms;
-                // A system reading can change a component's layout or visibility.
-                ui.dirty = true;
-            }
-        }
-        var autologin_buffer: [512]u8 = undefined;
-        const view: lua.UiCanvas.View = .{
-            .box = &login_box,
-            .username_locked = login.usernameLocked(),
-            .notice = login.notice(),
-            .autologin = login.autologinView(&autologin_buffer),
-        };
-        lua_context.login_box = switch (login.state) {
-            .awaiting_session, .cancelling, .starting => null,
-            else => &login_box,
-        };
-        // Failure hooks can snapshot the back buffer even on an inactive VT.
-        const render = vt_active or failure_pending;
-        if (render and ui.dirty) {
-            const required = login.requiredField(&login_box);
-            try ui.rebuild(lua_context.lua, &lua_context, screen, view, required);
-            refresh = true;
-        }
-        lua_context.syncEditor(&login_box);
-        const scene: Animation.Scene = .{
-            .collision = if (ui.hidden) &.{} else ui.collisions.items,
-        };
-
-        if (can_render and animations.isRunning() and now_ms >= next_tick_ms) {
-            if (!try animations.update(&lua_context, &anim, scene, now_ms)) {
-                refresh = true;
-                continue;
-            }
-            animation_pending = true;
-            next_tick_ms = now_ms + tick_delay_ms;
-        }
-
-        if (render and (refresh or (animation_pending and now_ms >= next_draw_ms))) {
-            if (drawable) {
-                login_box.hide_fields = login.autologin == .requested or
-                    login.autologin == .active;
-                if (!try drawFrame(&lua_context, &anim, scene, view)) {
-                    refresh = true;
-                    continue;
-                }
-                if (vt_active) try tb.present();
-                if (animation_pending or ui.refresh_interval_ms != null) {
-                    next_draw_ms = now_ms + draw_delay_ms;
-                }
-            }
-            animation_pending = false;
-            refresh = false;
-        }
-
-        if (failure_pending) {
-            failure_pending = false;
-            try lua.Context.LoginHooks.notifyFailure(&lua_context, &anim, screen);
-            refresh = true;
-            continue;
-        }
-        if (lua_context.login.pending) |pending| {
-            if (pending.action != null) continue;
-        }
-
-        const wait_ms = wait: {
-            const now = time.nowMs(init.io);
-            var deadline = next_poll_ms;
-            if (can_render) {
-                if (animations.isRunning()) deadline = @min(deadline, next_tick_ms);
-                if (animation_pending) deadline = @min(deadline, next_draw_ms);
-                if (ui.nextRefresh(last_system_refresh_ms, next_draw_ms)) |refresh_ms| {
-                    deadline = @min(deadline, refresh_ms);
-                }
-            }
-            if (vt_active) {
-                if (idle.nextDeadline()) |idle_ms| deadline = @min(deadline, idle_ms);
-            }
-            if (lua_context.timers.nextDeadline()) |timer_ms| deadline = @min(deadline, timer_ms);
-            break :wait @max(deadline - now, 0);
-        };
-        const event = try lua_context.nextEvent(@intCast(wait_ms)) orelse continue;
-        switch (event) {
-            .key => |k| key: {
-                if (preview and k.matches('c', .{ .ctrl = true })) return;
-                const was_hidden = ui.hidden;
-                lua.Context.IdleState.onKey(&lua_context, &anim);
-                if (try login.cancelAutologinOnKey(&login_box)) break :key;
-                if (was_hidden and !ui.hidden) break :key;
-
-                const focus_box = if (lua_context.loginHasFocus()) lua_context.login_box else null;
-                if (lua_context.dispatchKey(k, &anim, focus_box)) break :key;
-
-                const box = focus_box orelse continue;
-                try login.handle(box, ui.fields.items(), k);
-            },
-            .resize => |r| {
-                screen.height = r.h;
-                screen.width = r.w;
-                try anim.resize(screen);
-            },
-            else => continue,
-        }
-        ui.dirty = true;
-    }
-}
-
-fn drawFrame(
-    context: *lua.Context,
-    anim: *Animation,
-    scene: Animation.Scene,
-    view: lua.UiCanvas.View,
-) !bool {
-    const animations = &context.animations;
-    const ui = &context.ui;
-    try tb.clear();
-
-    const layers = if (ui.hidden)
-        animations.layers
-    else
-        animations.layers.unionWith(ui.layers);
-    const stock = !ui.hidden and ui.showStock();
-    if (!stock) try tb.hideCursor();
-
-    var ordered = layers.iterator(.{});
-    while (ordered.next()) |index| {
-        const layer: u8 = @intCast(index);
-        if (!try animations.draw(context, anim, scene, layer)) return false;
-        if (stock and layer == Layer.scene) try view.box.drawScene(ui.stock_box);
-        if (stock and layer == Layer.foreground) {
-            try view.drawForeground(ui.stock_box, context.activeKeymapLabel());
-            if (ui.stock) try key_hints.drawStock(context, anim.win);
-        }
-        if (!ui.draw(context.lua, context, view, layer)) return false;
-    }
-
-    if (animations.keyboard_focus != null or context.keymaps.exclusive != null) {
-        try tb.hideCursor();
-    }
-    return true;
+    try greeter.run();
 }
 
 fn loadUsers(io: std.Io, login_box: *LoginBox, preview: bool) !?zgsld.users.UserList {
