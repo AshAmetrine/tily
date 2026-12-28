@@ -20,7 +20,7 @@ pub const scope: Scope = .{
 fn spawn(lua: *Lua, context: *Context) i32 {
     const commands = context.commands orelse
         lua.raiseErrorStr("tily.cmd.spawn is unavailable outside the greeter", .{});
-    if (context.startup == null and context.animation == null) {
+    if (context.phase != .startup and context.phase != .event) {
         lua.raiseErrorStr("tily.cmd.spawn is unavailable in this context", .{});
     }
     spawnCommand(lua, commands) catch |err| switch (err) {

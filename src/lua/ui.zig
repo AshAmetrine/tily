@@ -278,13 +278,11 @@ pub const State = struct {
         try self.resetLayout(view);
 
         const layout_frame: canvas.LayoutFrame = .{ .screen = screen, .view = view };
-        context.layout_frame = &layout_frame;
-        defer context.layout_frame = null;
 
         for (self.components.items, 0..) |*component, index| {
             const top = lua.getTop();
             defer lua.setTop(top);
-            component.layout = resolve(lua, component.*, layout_frame) catch |err| {
+            component.layout = resolve(context, component.*, layout_frame) catch |err| {
                 self.disable(lua, "layout", index, err);
                 context.callbackFailed();
                 return self.resetLayout(view);
@@ -344,9 +342,7 @@ pub const State = struct {
                     .pass = pass,
                     .view = view,
                 };
-                context.canvas = &frame;
-                defer context.canvas = null;
-                lua.protectedCall(.{ .args = 3 }) catch |err| {
+                context.call(.{ .draw = &frame }, .{ .args = 3 }) catch |err| {
                     self.disable(lua, callback, index, err);
                     self.dirty = true;
                     context.callbackFailed();
@@ -439,7 +435,7 @@ fn set(lua: *Lua, context: *Context) i32 {
 }
 
 fn focus(lua: *Lua, context: *Context) i32 {
-    if (context.layout_frame != null or context.canvas != null)
+    if (context.phase == .layout or context.phase == .draw)
         lua.raiseErrorStr("tily.ui.focus is unavailable during layout or drawing", .{});
     const id = canvas.fieldId(lua, 1) orelse lua.raiseErrorStr("unknown login field", .{});
     const ui = &context.ui;
@@ -455,7 +451,7 @@ fn navigation(comptime direction: enum { up, down, left, right }) Scope.Export {
     const name = @tagName(direction);
     const Callback = struct {
         fn call(lua: *Lua, context: *Context) i32 {
-            const box = context.focus_box orelse return 0;
+            const box = context.focusBox() orelse return 0;
             const key: tb.Event.Key = .{ .codepoint = @field(tb.Event.Key, name) };
             const previous = box.focus;
             const mode = context.keymaps.loginMode(box.focusedInput());
@@ -487,15 +483,16 @@ const Layout = struct {
 };
 
 fn resolve(
-    lua: *Lua,
+    context: *Context,
     component: Component,
     frame: canvas.LayoutFrame,
 ) !?canvas.ResolvedLayout {
+    const lua = context.lua;
     if (component.pushCallback(lua, "layout") == .nil) return error.ExpectedLayoutFunction;
     const screen = frame.screen;
     stack.pushValue(lua, screen);
     pushLoginState(lua, frame.view);
-    try lua.protectedCall(.{ .args = 2, .results = 1 });
+    try context.call(.{ .layout = &frame }, .{ .args = 2, .results = 1 });
     switch (lua.typeOf(-1)) {
         .nil => return null,
         .table => {},

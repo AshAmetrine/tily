@@ -55,8 +55,8 @@ fn setup(lua: *Lua, context: *Context) i32 {
 }
 
 fn layout(lua: *Lua, context: *Context) i32 {
-    const frame = context.layout_frame orelse
-        lua.raiseErrorStr(namespace ++ ".layout needs a UI layout callback", .{});
+    if (context.phase != .layout) lua.raiseErrorStr(namespace ++ ".layout needs a UI layout callback", .{});
+    const frame = context.phase.layout;
     const bounds = context.ui.stock_box;
     const fields = frame.view.stockFields(bounds);
     pushValue(lua, .{
@@ -78,8 +78,8 @@ fn draw(comptime pass: Pass, comptime doc: []const u8) Scope.Export {
     const name = @tagName(pass);
     const Callback = struct {
         fn call(lua: *Lua, context: *Context) i32 {
-            const frame = context.canvas orelse
-                lua.raiseErrorStr(namespace ++ "." ++ name ++ " needs a UI draw callback", .{});
+            if (context.phase != .draw) lua.raiseErrorStr(namespace ++ "." ++ name ++ " needs a UI draw callback", .{});
+            const frame = context.phase.draw;
             const view = frame.view orelse
                 lua.raiseErrorStr(namespace ++ "." ++ name ++ " needs a UI component", .{});
             if ((pass == .draw_content or pass == .draw_foreground) and frame.pass == .draw_scene) {

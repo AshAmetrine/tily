@@ -15,7 +15,7 @@ pub const scope: Scope = .{
 };
 
 fn toggleMask(_: *Lua, context: *Context) i32 {
-    const box = context.focus_box orelse return 0;
+    const box = context.focusBox() orelse return 0;
     if (box.focus != .prompt) return 0;
     const prompt = box.prompt orelse return 0;
     if (!prompt.echo) box.prompt_revealed = !box.prompt_revealed;

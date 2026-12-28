@@ -44,8 +44,8 @@ pub fn drawStock(context: *const Context, screen: Rect) !void {
 }
 
 fn layout(lua: *Lua, context: *Context) i32 {
-    const frame = context.layout_frame orelse
-        lua.raiseErrorStr(name ++ ".layout needs a UI layout callback", .{});
+    if (context.phase != .layout) lua.raiseErrorStr(name ++ ".layout needs a UI layout callback", .{});
+    const frame = context.phase.layout;
     if (hintRow(context, frame.screen)) |row| {
         if (drawHints(&context.keymaps, row, false) catch unreachable) {
             pushValue(lua, .{ .bounds = row });
@@ -57,8 +57,8 @@ fn layout(lua: *Lua, context: *Context) i32 {
 }
 
 fn drawForeground(lua: *Lua, context: *Context) i32 {
-    const frame = context.canvas orelse
-        lua.raiseErrorStr(name ++ ".draw_foreground needs a UI draw callback", .{});
+    if (context.phase != .draw) lua.raiseErrorStr(name ++ ".draw_foreground needs a UI draw callback", .{});
+    const frame = context.phase.draw;
     _ = drawHints(&context.keymaps, frame.layout.bounds, true) catch |err|
         lua.raiseErrorStr(name ++ ".draw_foreground: %s", .{@errorName(err).ptr});
     return 0;

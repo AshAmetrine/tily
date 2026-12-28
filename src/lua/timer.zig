@@ -1,11 +1,11 @@
 const std = @import("std");
 const zlua = @import("zlua");
 const time = @import("../time.zig");
+const Animation = @import("../Animation.zig");
 const Context = @import("Context.zig");
 const Scope = @import("Scope.zig");
 const stack = @import("stack.zig");
 const Lua = zlua.Lua;
-const log = std.log.scoped(.lua_timer);
 
 const methods = [_]Scope.Export{
     .{
@@ -82,7 +82,7 @@ const Timer = struct {
             self.reference = stack.refValue(lua, pair);
             state.timers.appendAssumeCapacity(self);
         }
-        const now_ms = if (context.startup != null) 0 else time.nowMs(state.io);
+        const now_ms = if (context.phase == .startup) 0 else time.nowMs(context.io);
         self.delay_ms = delay_ms;
         self.deadline_ms = now_ms + delay_ms;
     }
@@ -98,7 +98,6 @@ const Timer = struct {
 
 pub const State = struct {
     allocator: std.mem.Allocator,
-    io: std.Io,
     timers: std.ArrayList(*Timer) = .empty,
 
     pub fn deinit(self: *State) void {
@@ -119,40 +118,34 @@ pub const State = struct {
         return timer.deadline_ms;
     }
 
-    pub fn dispatch(self: *State, lua: *Lua) bool {
-        if (self.timers.items.len == 0) return false;
+    pub fn dispatch(self: *State, context: *Context, animation: *Animation) void {
+        const lua = context.lua;
+        if (self.timers.items.len == 0) return;
 
-        const due_ms = time.nowMs(self.io);
-        var ran = false;
+        const due_ms = time.nowMs(context.io);
         while (self.earliest()) |timer| {
             if (timer.deadline_ms > due_ms) break;
-            ran = true;
+            context.ui.dirty = true;
 
             // Keep the timer alive during the callback.
-            const top = lua.getTop();
-            defer lua.setTop(top);
             _ = lua.getIndexRaw(zlua.registry_index, timer.reference.?);
+            defer lua.pop(1);
             _ = lua.getIndexRaw(-1, 2);
             if (!timer.repeating) timer.cancel(lua, self);
 
-            var failed = false;
-            lua.protectedCall(.{}) catch |err| {
-                log.err("{s}", .{lua.toString(-1) catch @errorName(err)});
-                failed = true;
-            };
+            const ok = context.callEvent(.{ .animation = animation }, "timer");
 
             // The callback may have stopped or restarted the timer.
             if (timer.reference == null or timer.deadline_ms > due_ms) continue;
-            if (failed) {
+            if (!ok) {
                 timer.cancel(lua, self);
                 continue;
             }
 
-            const now_ms = time.nowMs(self.io);
+            const now_ms = time.nowMs(context.io);
             const elapsed = now_ms - timer.deadline_ms;
             timer.deadline_ms = now_ms + timer.delay_ms - @mod(elapsed, timer.delay_ms);
         }
-        return ran;
     }
 };
 

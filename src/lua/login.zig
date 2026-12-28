@@ -77,14 +77,13 @@ pub const State = struct {
         return self.failure_hook != null;
     }
 
-    pub fn notifyFailure(lua: *Lua, context: *Context, animation: *Animation, screen: Rect) !void {
+    pub fn notifyFailure(context: *Context, animation: *Animation, screen: Rect) !void {
         const state = &context.login;
         const hook = state.failure_hook orelse return;
         const presentation: Presentation = .save(context);
+        const lua = context.lua;
         const top = lua.getTop();
         defer lua.setTop(top);
-        context.animation = animation;
-        defer context.animation = null;
 
         // Keep the closure's upvalue on the stack until we invalidate it.
         const frame = lua.newUserdata(?Rect);
@@ -94,23 +93,22 @@ pub const State = struct {
         lua.pushNumber(@floatFromInt(state.failures));
         lua.pushValue(top + 1);
         lua.pushClosure(zlua.wrap(snapshot), 1);
-        lua.protectedCall(.{ .args = 2 }) catch |err| {
+        context.call(.{ .event = .{ .animation = animation } }, .{ .args = 2 }) catch |err| {
             log.err("on_failure: {s}", .{lua.toString(-1) catch @errorName(err)});
             try presentation.restore(context, animation);
         };
     }
 
-    pub fn authenticate(lua: *Lua, context: *Context, animation: *Animation) bool {
+    pub fn authenticate(context: *Context, animation: *Animation) bool {
         const state = &context.login;
         state.failures = 0;
         const hook = state.session_hook orelse return false;
         state.generation += 1;
         state.pending = .{ .presentation = .save(context) };
 
+        const lua = context.lua;
         const top = lua.getTop();
         defer lua.setTop(top);
-        context.animation = animation;
-        defer context.animation = null;
 
         _ = lua.getIndexRaw(zlua.registry_index, hook);
         inline for (.{ Action.start, Action.cancel }) |action| {
@@ -118,7 +116,7 @@ pub const State = struct {
             lua.pushNumber(@floatFromInt(state.generation));
             lua.pushClosure(resolve(action), 2);
         }
-        lua.protectedCall(.{ .args = 2 }) catch |err| {
+        context.call(.{ .event = .{ .animation = animation } }, .{ .args = 2 }) catch |err| {
             log.err("before_session: {s}", .{lua.toString(-1) catch @errorName(err)});
             _ = state.cancel();
         };

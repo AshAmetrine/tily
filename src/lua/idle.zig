@@ -6,7 +6,6 @@ const Context = @import("Context.zig");
 const Scope = @import("Scope.zig");
 const stack = @import("stack.zig");
 const Lua = zlua.Lua;
-const log = std.log.scoped(.lua_idle);
 
 pub const scope: Scope = .{
     .exports = &.{.{
@@ -35,14 +34,9 @@ const Timeout = struct {
 };
 
 pub const State = struct {
-    allocator: std.mem.Allocator,
     timeouts: std.ArrayList(Timeout) = .empty,
     last_activity_ms: i64 = 0,
     fired: usize = 0,
-
-    pub fn deinit(self: *State) void {
-        self.timeouts.deinit(self.allocator);
-    }
 
     pub fn start(self: *State, now_ms: i64) void {
         std.mem.sort(Timeout, self.timeouts.items, {}, Timeout.earlierThan);
@@ -59,46 +53,41 @@ pub const State = struct {
         return now_ms >= deadline;
     }
 
-    pub fn dispatch(lua: *Lua, context: *Context, animation: *Animation, now_ms: i64) void {
+    pub fn dispatch(context: *Context, animation: *Animation, now_ms: i64) void {
         const state = &context.idle;
         while (state.isDue(now_ms)) {
             const entry = state.timeouts.items[state.fired];
             state.fired += 1;
-            call(lua, context, animation, entry.callback);
+            call(context, animation, entry.callback);
         }
     }
 
-    pub fn onKey(lua: *Lua, context: *Context, animation: *Animation) void {
+    pub fn onKey(context: *Context, animation: *Animation) void {
         if (context.idle.timeouts.items.len == 0) return;
-        reset(lua, context, animation, time.nowMs(context.io));
+        reset(context, animation, time.nowMs(context.io));
     }
 
-    pub fn reset(lua: *Lua, context: *Context, animation: *Animation, now_ms: i64) void {
+    pub fn reset(context: *Context, animation: *Animation, now_ms: i64) void {
         const state = &context.idle;
         state.last_activity_ms = now_ms;
         while (state.fired > 0) {
             state.fired -= 1;
             if (state.timeouts.items[state.fired].on_resume) |on_resume| {
-                call(lua, context, animation, on_resume);
+                call(context, animation, on_resume);
             }
         }
     }
 
-    fn call(lua: *Lua, context: *Context, animation: *Animation, callback: i32) void {
-        context.animation = animation;
-        defer context.animation = null;
+    fn call(context: *Context, animation: *Animation, callback: i32) void {
         context.ui.dirty = true;
-        const top = lua.getTop();
-        defer lua.setTop(top);
+        const lua = context.lua;
         _ = lua.getIndexRaw(zlua.registry_index, callback);
-        lua.protectedCall(.{}) catch |err| {
-            log.err("{s}", .{lua.toString(-1) catch @errorName(err)});
-        };
+        _ = context.callEvent(.{ .animation = animation }, "idle");
     }
 };
 
 fn timeout(lua: *Lua, context: *Context) i32 {
-    _ = context.requireStartup(lua, "tily.idle.timeout");
+    const startup = context.requireStartup(lua, "tily.idle.timeout");
     const delay_ms = stack.readDuration(lua, 1, "idle timeout");
     if (lua.typeOf(2) != .function)
         lua.raiseErrorStr("expected an idle callback", .{});
@@ -106,7 +95,7 @@ fn timeout(lua: *Lua, context: *Context) i32 {
         lua.raiseErrorStr("expected a resume callback", .{});
 
     const state = &context.idle;
-    state.timeouts.ensureUnusedCapacity(state.allocator, 1) catch
+    state.timeouts.ensureUnusedCapacity(startup.allocator, 1) catch
         lua.raiseErrorStr("unable to allocate idle timeout", .{});
     state.timeouts.appendAssumeCapacity(.{
         .delay_ms = delay_ms,

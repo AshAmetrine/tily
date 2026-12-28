@@ -109,8 +109,8 @@ fn method(
 ) Scope.Export {
     const Callback = struct {
         fn call(lua: *Lua, context: *Context) i32 {
-            const frame = context.canvas orelse
-                lua.raiseErrorStr("canvas is only available while drawing", .{});
+            if (context.phase != .draw) lua.raiseErrorStr("canvas is only available while drawing", .{});
+            const frame = context.phase.draw;
             handler(lua, frame) catch |err| lua.raiseErrorStr("canvas: %s", .{@errorName(err).ptr});
             return 0;
         }

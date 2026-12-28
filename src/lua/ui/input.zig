@@ -33,7 +33,7 @@ fn action(
 ) Scope.Export {
     const Callback = struct {
         fn call(_: *zlua.Lua, context: *Context) i32 {
-            const box = context.focus_box orelse return 0;
+            const box = context.focusBox() orelse return 0;
             const input = box.focusedInput() orelse return 0;
             method(input);
             return 0;

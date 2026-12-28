@@ -327,7 +327,7 @@ fn select(lua: *Lua, context: *Context) i32 {
         state.exclusive = mode;
         return 0;
     }
-    if (context.startup != null) {
+    if (context.phase == .startup) {
         switch (lua.typeOf(2)) {
             .none, .nil => {},
             .table => {
@@ -341,11 +341,11 @@ fn select(lua: *Lua, context: *Context) i32 {
             else => lua.raiseErrorStr("keymap options must be a table", .{}),
         }
         state.initial = mode;
-    } else if (context.animation != null) {
+    } else if (context.phase == .event) {
         if (lua.getTop() > 1) lua.raiseErrorStr("keymap options require startup", .{});
         if (context.animations.keyboard_focus) |*focus| {
             focus.keymap = mode;
-        } else if (context.focus_box) |box| {
+        } else if (context.focusBox()) |box| {
             if (box.focusedInput()) |input| input.keymap = mode;
         }
     } else {

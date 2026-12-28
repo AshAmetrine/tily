@@ -167,16 +167,15 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
     var commands: Commands = .{ .allocator = init.gpa, .io = init.io, .dry_run = validate };
     defer commands.deinit();
     var terminal_color: Terminal.Color = .{};
-    var lua_context: lua.Context = .init(init.gpa, init.io, &terminal_color, &commands);
-    var lua_runtime = try lua.Runtime.init(init.gpa, &lua_context);
-    defer lua_runtime.deinit();
-    defer lua_context.commands = null;
+    var lua_context: lua.Context = undefined;
+    try lua_context.init(init.gpa, init.io, &terminal_color, &commands);
+    defer lua_context.deinit();
 
     var bin_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const bin_len = try std.process.executableDirPath(init.io, &bin_buffer);
     const prefix = std.Io.Dir.path.dirname(bin_buffer[0..bin_len]) orelse
         return error.InvalidInstallPath;
-    const config = try lua_runtime.runInitFile(arena, prefix, res.args.config, validate);
+    const config = try lua.runInitFile(&lua_context, arena, prefix, res.args.config, validate);
     terminal_color = Terminal.Color.init(&config.mode_color) catch |err| {
         std.log.err("tily.setup.mode_color: truecolor requires -Dtruecolor-support=true", .{});
         return err;
@@ -340,7 +339,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
         switch (login_update) {
             .auth_failed => failure_pending = lua_context.login.reject(),
             .authenticated => {
-                if (!lua.Context.LoginHooks.authenticate(lua_runtime.lua, &lua_context, &anim)) {
+                if (!lua.Context.LoginHooks.authenticate(&lua_context, &anim)) {
                     try login.startSession(&login_box);
                 }
             },
@@ -371,7 +370,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
         }
         lua_context.login_idle = login.state == .idle;
         if (!lua_context.allowsAnimationFocus()) lua_context.setAnimationFocus(null);
-        if (lua_runtime.dispatchTimers(&anim)) ui.dirty = true;
+        lua_context.timers.dispatch(&lua_context, &anim);
         const now_ms = time.nowMs(init.io);
         const idle_due = vt_active and idle.isDue(now_ms);
         if (now_ms >= next_poll_ms or idle_due) {
@@ -383,7 +382,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
                 const was_active = vt_active;
                 vt_active = active == tty.number;
                 if (!was_active and vt_active) {
-                    lua.Context.IdleState.reset(lua_runtime.lua, &lua_context, &anim, now_ms);
+                    lua.Context.IdleState.reset(&lua_context, &anim, now_ms);
                     try tb.invalidate();
                     ui.dirty = true;
                 }
@@ -391,7 +390,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
             next_poll_ms = now_ms + login_poll_ms;
         }
         if (idle_due and vt_active) {
-            lua.Context.IdleState.dispatch(lua_runtime.lua, &lua_context, &anim, now_ms);
+            lua.Context.IdleState.dispatch(&lua_context, &anim, now_ms);
         }
         const drawable = !screen.isEmpty();
         const can_render = vt_active and drawable;
@@ -417,16 +416,16 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
         const render = vt_active or failure_pending;
         if (render and ui.dirty) {
             const required = login.requiredField(&login_box);
-            try ui.rebuild(lua_runtime.lua, &lua_context, screen, view, required);
+            try ui.rebuild(lua_context.lua, &lua_context, screen, view, required);
             refresh = true;
         }
-        lua_runtime.syncEditor(&login_box);
+        lua_context.syncEditor(&login_box);
         const scene: Animation.Scene = .{
             .collision = if (ui.hidden) &.{} else ui.collisions.items,
         };
 
         if (can_render and animations.isRunning() and now_ms >= next_tick_ms) {
-            if (!try animations.update(lua_runtime.lua, &lua_context, &anim, scene, now_ms)) {
+            if (!try animations.update(&lua_context, &anim, scene, now_ms)) {
                 refresh = true;
                 continue;
             }
@@ -438,7 +437,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
             if (drawable) {
                 login_box.hide_fields = login.autologin == .requested or
                     login.autologin == .active;
-                if (!try drawFrame(&lua_runtime, &anim, scene, view)) {
+                if (!try drawFrame(&lua_context, &anim, scene, view)) {
                     refresh = true;
                     continue;
                 }
@@ -453,7 +452,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
 
         if (failure_pending) {
             failure_pending = false;
-            try lua.Context.LoginHooks.notifyFailure(lua_runtime.lua, &lua_context, &anim, screen);
+            try lua.Context.LoginHooks.notifyFailure(&lua_context, &anim, screen);
             refresh = true;
             continue;
         }
@@ -477,17 +476,17 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
             if (lua_context.timers.nextDeadline()) |timer_ms| deadline = @min(deadline, timer_ms);
             break :wait @max(deadline - now, 0);
         };
-        const event = try lua_runtime.nextEvent(@intCast(wait_ms)) orelse continue;
+        const event = try lua_context.nextEvent(@intCast(wait_ms)) orelse continue;
         switch (event) {
             .key => |k| key: {
                 if (preview and k.matches('c', .{ .ctrl = true })) return;
                 const was_hidden = ui.hidden;
-                lua.Context.IdleState.onKey(lua_runtime.lua, &lua_context, &anim);
+                lua.Context.IdleState.onKey(&lua_context, &anim);
                 if (try login.cancelAutologinOnKey(&login_box)) break :key;
                 if (was_hidden and !ui.hidden) break :key;
 
                 const focus_box = if (lua_context.loginHasFocus()) lua_context.login_box else null;
-                if (lua_runtime.dispatchKey(k, &anim, focus_box)) break :key;
+                if (lua_context.dispatchKey(k, &anim, focus_box)) break :key;
 
                 const box = focus_box orelse continue;
                 try login.handle(box, ui.fields.items(), k);
@@ -504,12 +503,11 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
 }
 
 fn drawFrame(
-    runtime: *const lua.Runtime,
+    context: *lua.Context,
     anim: *Animation,
     scene: Animation.Scene,
     view: lua.UiCanvas.View,
 ) !bool {
-    const context = runtime.context;
     const animations = &context.animations;
     const ui = &context.ui;
     try tb.clear();
@@ -524,13 +522,13 @@ fn drawFrame(
     var ordered = layers.iterator(.{});
     while (ordered.next()) |index| {
         const layer: u8 = @intCast(index);
-        if (!try animations.draw(runtime.lua, context, anim, scene, layer)) return false;
+        if (!try animations.draw(context, anim, scene, layer)) return false;
         if (stock and layer == Layer.scene) try view.box.drawScene(ui.stock_box);
         if (stock and layer == Layer.foreground) {
             try view.drawForeground(ui.stock_box, context.activeKeymapLabel());
             if (ui.stock) try key_hints.drawStock(context, anim.win);
         }
-        if (!ui.draw(runtime.lua, context, view, layer)) return false;
+        if (!ui.draw(context.lua, context, view, layer)) return false;
     }
 
     if (animations.keyboard_focus != null or context.keymaps.exclusive != null) {
