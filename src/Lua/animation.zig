@@ -1,10 +1,12 @@
 const std = @import("std");
 const zlua = @import("zlua");
+const Phase = @import("../Lua.zig").Phase;
 const Animation = @import("../Animation.zig");
+const Keymaps = @import("keymap.zig").State;
 const Layer = @import("../Layer.zig");
 const time = @import("../time.zig");
 const Scope = @import("Scope.zig");
-const Context = @import("Context.zig");
+const Greeter = @import("../Greeter.zig");
 const canvas = @import("ui/canvas.zig");
 const stack = @import("stack.zig");
 
@@ -15,7 +17,7 @@ pub const scope: Scope = .{
     .exports = &.{
         .{
             .name = "register",
-            .callback = .withContext(register),
+            .callback = .withGreeter(register),
             .signature = .{ .function = .{
                 .params = &.{
                     .{ .name = "name", .type = "string?" },
@@ -31,7 +33,7 @@ pub const scope: Scope = .{
         },
         .{
             .name = "select",
-            .callback = .withContext(select),
+            .callback = .withGreeter(select),
             .signature = .{ .function = .{
                 .params = &.{.{ .name = "anim", .type = "string|tily.animation.Handle|nil" }},
             } },
@@ -40,7 +42,7 @@ pub const scope: Scope = .{
         },
         .{
             .name = "get",
-            .callback = .withContext(get),
+            .callback = .withGreeter(get),
             .signature = .{ .function = .{
                 .returns = &.{"tily.animation.Handle?"},
             } },
@@ -48,37 +50,37 @@ pub const scope: Scope = .{
         },
         .{
             .name = "list",
-            .callback = .withContext(list),
+            .callback = .withGreeter(list),
             .signature = .{ .function = .{ .returns = &.{"string[]"} } },
             .doc = "Returns the names of registered animations.",
         },
         .{
             .name = "pause",
-            .callback = .withContext(pause),
+            .callback = .withGreeter(pause),
             .signature = .{ .function = .{} },
             .doc = "Pauses updates for the selected animation or combination.",
         },
         .{
             .name = "resume",
-            .callback = .withContext(resumeAnimation),
+            .callback = .withGreeter(resumeAnimation),
             .signature = .{ .function = .{} },
             .doc = "Resumes the paused animation or combination.",
         },
         .{
             .name = "is_paused",
-            .callback = .withContext(isPaused),
+            .callback = .withGreeter(isPaused),
             .signature = .{ .function = .{ .returns = &.{"boolean"} } },
             .doc = "Returns ``true`` if the selected animation or combination is paused.",
         },
         .{
             .name = "next",
-            .callback = .withContext(cycle(.next)),
+            .callback = .withGreeter(cycle(.next)),
             .signature = .{ .function = .{} },
             .doc = "Cycles to the next animation.",
         },
         .{
             .name = "focus",
-            .callback = .withContext(focus),
+            .callback = .withGreeter(focus),
             .signature = .{ .function = .{
                 .params = &.{
                     .{ .name = "anim", .type = "string|tily.animation.Handle|nil" },
@@ -91,7 +93,7 @@ pub const scope: Scope = .{
         },
         .{
             .name = "prev",
-            .callback = .withContext(cycle(.prev)),
+            .callback = .withGreeter(cycle(.prev)),
             .signature = .{ .function = .{} },
             .doc = "Cycles to the previous animation.",
         },
@@ -330,7 +332,7 @@ pub const State = struct {
 
     pub fn update(
         self: *State,
-        context: *Context,
+        greeter: *Greeter,
         native: *Animation,
         scene: Animation.Scene,
         now_ms: i64,
@@ -343,7 +345,7 @@ pub const State = struct {
                 continue;
             }
             const method: Callback = .{ .update = elapsed_ms };
-            if (!self.call(context, member, method, native)) return false;
+            if (!self.call(greeter, member, method, native)) return false;
             if (selected != self.selected or self.paused_at_ms != null) break;
         }
         return true;
@@ -351,7 +353,7 @@ pub const State = struct {
 
     pub fn draw(
         self: *State,
-        context: *Context,
+        greeter: *Greeter,
         native: *Animation,
         scene: Animation.Scene,
         layer: u8,
@@ -362,12 +364,12 @@ pub const State = struct {
             const overlay = member.overlay_layer == layer;
             if (!base and !overlay) continue;
             if (member.kind == .native) {
-                if (base) try native.draw(member.kind.native, scene, context.terminal_color);
+                if (base) try native.draw(member.kind.native, scene, &greeter.terminal_color);
                 if (overlay) try native.drawSnowOverlay(scene);
                 continue;
             }
-            if (base and !self.call(context, member, .draw, native)) return false;
-            if (overlay and !self.call(context, member, .draw_overlay, native)) {
+            if (base and !self.call(greeter, member, .draw, native)) return false;
+            if (overlay and !self.call(greeter, member, .draw_overlay, native)) {
                 return false;
             }
         }
@@ -376,13 +378,13 @@ pub const State = struct {
 
     fn call(
         self: *State,
-        context: *Context,
+        greeter: *Greeter,
         member: Member,
         method: Callback,
         native: *Animation,
     ) bool {
         const screen = native.win;
-        const lua = context.lua;
+        const lua = greeter.lua.state;
         const callbacks = member.kind.custom;
         const callback = switch (method) {
             .update => callbacks.update orelse return true,
@@ -391,30 +393,30 @@ pub const State = struct {
         };
         const top = lua.getTop();
         defer lua.setTop(top);
-        _ = lua.getIndexRaw(zlua.registry_index, callback);
+        greeter.lua.pushRef(callback);
         const layout: canvas.ResolvedLayout = .{ .bounds = screen };
         const frame: canvas.Frame = .{
-            .terminal_color = context.terminal_color,
+            .terminal_color = &greeter.terminal_color,
             .layout = &layout,
         };
-        const phase: Context.Phase = switch (method) {
+        const phase: Phase = switch (method) {
             .update => |elapsed_ms| blk: {
                 stack.pushValue(lua, screen);
                 lua.pushNumber(@floatFromInt(elapsed_ms));
                 break :blk .{ .event = .{ .animation = native } };
             },
             .draw, .draw_overlay => blk: {
-                canvas.push(lua, context);
+                canvas.push(lua, greeter);
                 stack.pushValue(lua, screen);
                 break :blk .{ .draw = &frame };
             },
         };
-        context.call(phase, .{ .args = 2 }) catch |err| {
+        greeter.lua.call(phase, .{ .args = 2 }) catch |err| {
             const message = lua.toString(-1) catch @errorName(err);
             log.err("{s}.{s}: {s}; disabling animations", .{
                 member.handle.name orelse "<anonymous>", @tagName(method), message,
             });
-            context.callbackFailed();
+            greeter.callbackFailed();
             self.setSelection(null);
             return false;
         };
@@ -422,8 +424,8 @@ pub const State = struct {
     }
 };
 
-fn register(lua: *Lua, context: *Context) i32 {
-    const startup = context.requireStartup(lua, "tily.animation.register");
+fn register(lua: *Lua, greeter: *Greeter) i32 {
+    const startup = greeter.lua.requireStartup(lua, "tily.animation.register");
     if (lua.getTop() != 2 or !lua.isTable(2)) {
         lua.raiseErrorStr("tily.animation.register expects a name or nil and a definition", .{});
     }
@@ -432,7 +434,13 @@ fn register(lua: *Lua, context: *Context) i32 {
         .string => lua.toString(1) catch unreachable,
         else => lua.raiseErrorStr("expected an animation name or nil", .{}),
     };
-    registerDefinition(lua, context, startup.allocator, name) catch |err| {
+    registerDefinition(
+        lua,
+        &greeter.animations,
+        &greeter.keymaps,
+        startup.allocator,
+        name,
+    ) catch |err| {
         const label = name orelse "<anonymous>";
         lua.raiseErrorStr("tily.animation.register %s: %s", .{ label.ptr, @errorName(err).ptr });
     };
@@ -441,11 +449,11 @@ fn register(lua: *Lua, context: *Context) i32 {
 
 fn registerDefinition(
     lua: *Lua,
-    context: *Context,
+    state: *State,
+    keymaps: *const Keymaps,
     arena: std.mem.Allocator,
     name: ?[]const u8,
 ) !void {
-    const state = &context.animations;
     const owned_name = if (name) |key| blk: {
         if (key.len == 0 or std.mem.findScalar(u8, key, 0) != null) return error.InvalidName;
         if (state.names.contains(key)) return error.DuplicateName;
@@ -470,7 +478,7 @@ fn registerDefinition(
         errdefer arena.free(items);
         for (items, 0..) |*item, index| {
             _ = lua.getIndexRaw(2, @intCast(index + 1));
-            item.* = try readMember(lua, &context.animations, lua.absIndex(-1));
+            item.* = try readMember(lua, state, lua.absIndex(-1));
             lua.pop(1);
             for (items[0..index]) |previous| {
                 if (previous.handle == item.handle) return error.DuplicateMember;
@@ -487,7 +495,7 @@ fn registerDefinition(
     const keymap_kind = stack.getRawField(lua, 2, "keymap");
     const mode = switch (keymap_kind) {
         .nil => null,
-        .string => context.keymaps.getIndex(lua.toString(-1) catch unreachable) orelse
+        .string => keymaps.getIndex(lua.toString(-1) catch unreachable) orelse
             return error.UnknownKeymap,
         else => return error.ExpectedKeymapName,
     };
@@ -505,29 +513,29 @@ fn registerDefinition(
     state.store(lua, handle, owned_name, .{ .single = member }, mode);
 }
 
-fn focus(lua: *Lua, context: *Context) i32 {
-    if (context.phase == .layout or context.phase == .draw)
+fn focus(lua: *Lua, greeter: *Greeter) i32 {
+    if (greeter.lua.phase == .layout or greeter.lua.phase == .draw)
         lua.raiseErrorStr("tily.animation.focus is unavailable during layout or drawing", .{});
 
     if (lua.typeOf(1) == .nil) {
-        context.setAnimationFocus(null);
+        greeter.setAnimationFocus(null);
         lua.pushBoolean(true);
         return 1;
     }
-    const handle = context.animations.lookup(lua, 1);
+    const handle = greeter.animations.lookup(lua, 1);
     const exclusive = switch (lua.typeOf(2)) {
         .none, .nil => false,
         .table => stack.boolField(lua, 2, "exclusive"),
         else => lua.raiseErrorStr("expected animation focus options", .{}),
     };
-    lua.pushBoolean(if (handle) |h| focusActive(context, h, exclusive) else false);
+    lua.pushBoolean(if (handle) |h| focusActive(greeter, h, exclusive) else false);
     return 1;
 }
 
-fn focusActive(context: *Context, handle: *Handle, exclusive: bool) bool {
-    if (!context.allowsAnimationFocus() or context.inputRoute().exclusive) return false;
+fn focusActive(greeter: *Greeter, handle: *Handle, exclusive: bool) bool {
+    if (!greeter.allowsAnimationFocus() or greeter.inputRoute().exclusive) return false;
 
-    const state = &context.animations;
+    const state = &greeter.animations;
     const selected = state.selected orelse return false;
     if (handle != selected) {
         for (selected.members()) |member| {
@@ -538,7 +546,7 @@ fn focusActive(context: *Context, handle: *Handle, exclusive: bool) bool {
     const mode = handle.keymap;
     if (!exclusive and mode == null) return false;
     if (exclusive) state.setPaused(false);
-    context.setAnimationFocus(.{ .keymap = mode, .exclusive = exclusive });
+    greeter.setAnimationFocus(.{ .keymap = mode, .exclusive = exclusive });
     return true;
 }
 
@@ -550,7 +558,7 @@ fn callbackRef(lua: *Lua, field: [:0]const u8) ?i32 {
     return lua.ref(zlua.registry_index);
 }
 
-fn readMember(lua: *Lua, state: *State, index: i32) !Member {
+fn readMember(lua: *Lua, state: *const State, index: i32) !Member {
     const top = lua.getTop();
     defer lua.setTop(top);
     const kind = lua.typeOf(index);
@@ -577,14 +585,14 @@ fn readMember(lua: *Lua, state: *State, index: i32) !Member {
     return member;
 }
 
-fn select(lua: *Lua, context: *Context) i32 {
-    const state = &context.animations;
+fn select(lua: *Lua, greeter: *Greeter) i32 {
+    const state = &greeter.animations;
     if (state.keyboard_focus != null) return 0;
     const handle = if (lua.typeOf(1) == .nil) null else state.lookup(lua, 1) orelse
         lua.raiseErrorStr("tily.animation.select: unknown animation '%s'", .{
             (lua.toString(1) catch unreachable).ptr,
         });
-    switch (context.phase) {
+    switch (greeter.lua.phase) {
         .startup => state.setSelection(handle),
         .event => |event| state.activate(event.animation, handle) catch |err|
             lua.raiseErrorStr("tily.animation.select: %s", .{@errorName(err).ptr}),
@@ -593,8 +601,8 @@ fn select(lua: *Lua, context: *Context) i32 {
     return 0;
 }
 
-fn get(lua: *Lua, context: *Context) i32 {
-    const handle = context.animations.selected orelse {
+fn get(lua: *Lua, greeter: *Greeter) i32 {
+    const handle = greeter.animations.selected orelse {
         lua.pushNil();
         return 1;
     };
@@ -602,34 +610,34 @@ fn get(lua: *Lua, context: *Context) i32 {
     return 1;
 }
 
-fn list(lua: *Lua, context: *Context) i32 {
-    stack.pushValue(lua, context.animations.names.keys());
+fn list(lua: *Lua, greeter: *Greeter) i32 {
+    stack.pushValue(lua, greeter.animations.names.keys());
     return 1;
 }
 
-fn pause(_: *Lua, context: *Context) i32 {
-    context.animations.setPaused(true);
+fn pause(_: *Lua, greeter: *Greeter) i32 {
+    greeter.animations.setPaused(true);
     return 0;
 }
 
-fn resumeAnimation(_: *Lua, context: *Context) i32 {
-    context.animations.setPaused(false);
+fn resumeAnimation(_: *Lua, greeter: *Greeter) i32 {
+    greeter.animations.setPaused(false);
     return 0;
 }
 
-fn isPaused(lua: *Lua, context: *Context) i32 {
-    lua.pushBoolean(context.animations.paused_at_ms != null);
+fn isPaused(lua: *Lua, greeter: *Greeter) i32 {
+    lua.pushBoolean(greeter.animations.paused_at_ms != null);
     return 1;
 }
 
-fn cycle(comptime direction: Direction) fn (*Lua, *Context) i32 {
+fn cycle(comptime direction: Direction) fn (*Lua, *Greeter) i32 {
     return struct {
-        fn call(lua: *Lua, context: *Context) i32 {
-            if (context.animations.keyboard_focus != null) return 0;
+        fn call(lua: *Lua, greeter: *Greeter) i32 {
+            if (greeter.animations.keyboard_focus != null) return 0;
             const name = "tily.animation." ++ @tagName(direction);
-            if (context.phase != .event)
+            if (greeter.lua.phase != .event)
                 lua.raiseErrorStr(name ++ " is unavailable in this context", .{});
-            context.animations.cycle(context.phase.event.animation, direction) catch |err|
+            greeter.animations.cycle(greeter.lua.phase.event.animation, direction) catch |err|
                 lua.raiseErrorStr(name ++ ": %s", .{@errorName(err).ptr});
             return 0;
         }

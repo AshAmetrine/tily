@@ -1,7 +1,7 @@
 const std = @import("std");
 const zlua = @import("zlua");
 const Commands = @import("../Commands.zig");
-const Context = @import("Context.zig");
+const Greeter = @import("../Greeter.zig");
 const Scope = @import("Scope.zig");
 const stack = @import("stack.zig");
 const Lua = zlua.Lua;
@@ -9,7 +9,7 @@ const Lua = zlua.Lua;
 pub const scope: Scope = .{
     .exports = &.{.{
         .name = "spawn",
-        .callback = .withContext(spawn),
+        .callback = .withGreeter(spawn),
         .signature = .{ .function = .{
             .params = &.{.{ .name = "argv", .type = "string[]" }},
         } },
@@ -17,13 +17,11 @@ pub const scope: Scope = .{
     }},
 };
 
-fn spawn(lua: *Lua, context: *Context) i32 {
-    const commands = context.commands orelse
-        lua.raiseErrorStr("tily.cmd.spawn is unavailable outside the greeter", .{});
-    if (context.phase != .startup and context.phase != .event) {
+fn spawn(lua: *Lua, greeter: *Greeter) i32 {
+    if (greeter.lua.phase != .startup and greeter.lua.phase != .event) {
         lua.raiseErrorStr("tily.cmd.spawn is unavailable in this context", .{});
     }
-    spawnCommand(lua, commands) catch |err| switch (err) {
+    spawnCommand(lua, &greeter.commands) catch |err| switch (err) {
         error.InvalidArgv => lua.raiseErrorStr(
             "tily.cmd.spawn expects an array of strings with a nonempty executable name",
             .{},

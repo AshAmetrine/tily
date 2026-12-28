@@ -1,7 +1,7 @@
 const std = @import("std");
 const zlua = @import("zlua");
 const tb = @import("termbox2");
-const Context = @import("../Context.zig");
+const Greeter = @import("../../Greeter.zig");
 const Scope = @import("../Scope.zig");
 const stack = @import("../stack.zig");
 const Fields = @import("../../Login.zig").Fields;
@@ -85,30 +85,30 @@ fn method(
     comptime doc: []const u8,
 ) Scope.Export {
     const Callback = struct {
-        fn call(lua: *Lua, context: *Context) i32 {
-            if (context.phase != .draw)
+        fn call(lua: *Lua, greeter: *Greeter) i32 {
+            if (greeter.lua.phase != .draw)
                 lua.raiseErrorStr("canvas is only available while drawing", .{});
-            handler(lua, context.phase.draw) catch |err|
+            handler(lua, greeter.lua.phase.draw) catch |err|
                 lua.raiseErrorStr("canvas: %s", .{@errorName(err).ptr});
             return 0;
         }
     };
     return .{
         .name = name,
-        .callback = .withContext(Callback.call),
+        .callback = .withGreeter(Callback.call),
         .doc = doc,
         .signature = .{ .callable = "fun(self: tily.ui.Canvas, " ++ args ++ ")" },
     };
 }
 
-pub fn push(lua: *Lua, context: *Context) void {
-    if (context.canvas_ref) |ref| {
+pub fn push(lua: *Lua, greeter: *Greeter) void {
+    if (greeter.lua.canvas_ref) |ref| {
         _ = lua.getIndexRaw(zlua.registry_index, ref);
         return;
     }
 
-    Scope.push(.{ .exports = &methods }, lua, context);
-    context.canvas_ref = stack.refValue(lua, -1);
+    Scope.push(.{ .exports = &methods }, lua, greeter);
+    greeter.lua.canvas_ref = stack.refValue(lua, -1);
 }
 
 pub fn fieldId(lua: *Lua, index: i32) ?Fields.Field {

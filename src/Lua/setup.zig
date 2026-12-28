@@ -1,11 +1,12 @@
 const std = @import("std");
 const zlua = @import("zlua");
 const tb = @import("termbox2");
+const SessionInfo = @import("zgsld").ipc.SessionInfo;
 const Config = @import("../Config.zig");
 const Terminal = @import("../terminal.zig");
 const Scope = @import("Scope.zig");
 const stack = @import("stack.zig");
-const Context = @import("Context.zig");
+const Greeter = @import("../Greeter.zig");
 const Lua = zlua.Lua;
 
 pub const types: []const Scope.Type = &.{
@@ -23,15 +24,15 @@ pub const types: []const Scope.Type = &.{
 
 pub const binding: Scope.Export = .{
     .name = "setup",
-    .callback = .withContext(apply),
+    .callback = .withGreeter(apply),
     .signature = .{ .function = .{
         .params = &.{.{ .name = "config", .type = "tily.Config" }},
     } },
     .doc = "Configures Tily. Omitted fields use their default values.",
 };
 
-fn apply(lua: *Lua, context: *Context) i32 {
-    const startup = context.requireStartup(lua, "tily.setup");
+fn apply(lua: *Lua, greeter: *Greeter) i32 {
+    const startup = greeter.lua.requireStartup(lua, "tily.setup");
     const config = readValue(lua, startup.allocator, 1, "tily.setup", @as(Config, .{}));
     validateRate(lua, "tick_rate", config.animation.tick_rate);
     if (config.animation.max_fps) |fps| validateRate(lua, "max_fps", fps);
@@ -47,7 +48,6 @@ fn validateRate(lua: *Lua, comptime name: []const u8, rate: u16) void {
 }
 
 fn validateSessions(lua: *Lua, sessions: []const Config.Session) void {
-    const SessionInfo = @import("zgsld").ipc.SessionInfo;
     for (sessions, 0..) |session, i| {
         if (session.id.len == 0) {
             lua.raiseErrorStr("tily.setup.sessions: each session needs a nonempty id", .{});

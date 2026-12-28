@@ -1,7 +1,7 @@
 const std = @import("std");
 const zlua = @import("zlua");
 const tb = @import("termbox2");
-const Context = @import("Context.zig");
+const Greeter = @import("../Greeter.zig");
 const Scope = @import("Scope.zig");
 const stack = @import("stack.zig");
 const Lua = zlua.Lua;
@@ -73,7 +73,7 @@ const Map = struct {
 };
 
 pub const State = struct {
-    pub const Mode = struct {
+    const Mode = struct {
         target: union(enum) { login: ?Fields.Field, animation, exclusive },
         index: usize,
     };
@@ -246,7 +246,7 @@ pub const scope: Scope = .{
     .exports = &.{
         .{
             .name = "register",
-            .callback = .withContext(register),
+            .callback = .withGreeter(register),
             .signature = .{ .function = .{
                 .params = &.{
                     .{ .name = "mode", .type = "string" },
@@ -261,7 +261,7 @@ pub const scope: Scope = .{
         },
         .{
             .name = "select",
-            .callback = .withContext(select),
+            .callback = .withGreeter(select),
             .signature = .{ .function = .{
                 .params = &.{
                     .{ .name = "mode", .type = "string?" },
@@ -276,7 +276,7 @@ pub const scope: Scope = .{
         },
         .{
             .name = "get",
-            .callback = .withContext(get),
+            .callback = .withGreeter(get),
             .signature = .{ .function = .{
                 .returns = &.{ "string?", "string?" },
             } },
@@ -284,7 +284,7 @@ pub const scope: Scope = .{
         },
         .{
             .name = "set",
-            .callback = .withContext(set),
+            .callback = .withGreeter(set),
             .signature = .{ .function = .{
                 .params = &.{
                     .{ .name = "key", .type = "string" },
@@ -304,17 +304,17 @@ pub const scope: Scope = .{
         },
         .{
             .name = "bindings",
-            .callback = .withContext(listBindings),
+            .callback = .withGreeter(listBindings),
             .signature = .{ .function = .{ .returns = &.{"tily.keymap.Binding[]"} } },
             .doc = "Returns all registered keybindings, including those without descriptions.",
         },
     },
 };
 
-fn register(lua: *Lua, context: *Context) i32 {
-    _ = context.requireStartup(lua, "tily.keymap.register");
+fn register(lua: *Lua, greeter: *Greeter) i32 {
+    _ = greeter.lua.requireStartup(lua, "tily.keymap.register");
     const name = readName(lua, 1);
-    const state = &context.keymaps;
+    const state = &greeter.keymaps;
     if (state.maps.contains(name)) lua.raiseErrorStr("keymap already registered", .{});
 
     var text_input = false;
@@ -344,8 +344,8 @@ fn register(lua: *Lua, context: *Context) i32 {
     return 0;
 }
 
-fn listBindings(lua: *Lua, context: *Context) i32 {
-    const state = &context.keymaps;
+fn listBindings(lua: *Lua, greeter: *Greeter) i32 {
+    const state = &greeter.keymaps;
     lua.createTable(0, 0);
     var index: i32 = 1;
     for (std.enums.values(Key)) |key| {
@@ -373,16 +373,16 @@ fn listBindings(lua: *Lua, context: *Context) i32 {
     return 1;
 }
 
-fn get(lua: *Lua, context: *Context) i32 {
-    const state = &context.keymaps;
-    const active = context.activeKeymapIndex();
+fn get(lua: *Lua, greeter: *Greeter) i32 {
+    const state = &greeter.keymaps;
+    const active = greeter.activeKeymapIndex();
     stack.pushValue(lua, if (active) |i| state.maps.keys()[i] else null);
     stack.pushValue(lua, if (active) |i| state.modeLabel(i) else null);
     return 2;
 }
 
-fn select(lua: *Lua, context: *Context) i32 {
-    const state = &context.keymaps;
+fn select(lua: *Lua, greeter: *Greeter) i32 {
+    const state = &greeter.keymaps;
     state.resetPrefix();
     if (lua.typeOf(1) == .nil and lua.getTop() == 1) {
         state.exclusive = null;
@@ -394,7 +394,7 @@ fn select(lua: *Lua, context: *Context) i32 {
         state.exclusive = mode;
         return 0;
     }
-    if (context.phase == .startup) {
+    if (greeter.lua.phase == .startup) {
         switch (lua.typeOf(2)) {
             .none, .nil => {},
             .table => {
@@ -408,11 +408,11 @@ fn select(lua: *Lua, context: *Context) i32 {
             else => lua.raiseErrorStr("keymap options must be a table", .{}),
         }
         state.initial = mode;
-    } else if (context.phase == .event) {
+    } else if (greeter.lua.phase == .event) {
         if (lua.getTop() > 1) lua.raiseErrorStr("keymap options require startup", .{});
-        if (context.animations.keyboard_focus) |*focus| {
+        if (greeter.animations.keyboard_focus) |*focus| {
             focus.keymap = mode;
-        } else if (context.focusedFields()) |fields| {
+        } else if (greeter.lua.focusedFields()) |fields| {
             fields.selectKeymap(mode);
         }
     } else {
@@ -430,9 +430,9 @@ fn readName(lua: *Lua, index: i32) [:0]const u8 {
     return name;
 }
 
-fn set(lua: *Lua, context: *Context) i32 {
-    _ = context.requireStartup(lua, "tily.keymap.set");
-    const state = &context.keymaps;
+fn set(lua: *Lua, greeter: *Greeter) i32 {
+    _ = greeter.lua.requireStartup(lua, "tily.keymap.set");
+    const state = &greeter.keymaps;
     const mode = if (lua.typeOf(2) == .string)
         state.getIndex(readName(lua, 1)) orelse
             lua.raiseErrorStr("unknown keymap mode", .{})

@@ -13,8 +13,7 @@ const locale = @import("Locale.zig");
 const Login = @import("Login.zig");
 const Fields = Login.Fields;
 const LoginState = @import("LoginState.zig");
-const Commands = @import("Commands.zig");
-const lua = @import("lua.zig");
+const GreeterConfig = @import("Config.zig");
 
 pub fn main(init: std.process.Init) !void {
     try zgsld.dispatch(init, .{
@@ -163,19 +162,15 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
     const preview = preview_mode != null;
     const arena = init.arena.allocator();
 
-    var commands: Commands = .{ .allocator = init.gpa, .io = init.io, .dry_run = validate };
-    defer commands.deinit();
-    var terminal_color: Terminal.Color = .{};
-    var lua_context: lua.Context = undefined;
-    try lua_context.init(init.gpa, init.io, &terminal_color, &commands);
-    defer lua_context.deinit();
+    var greeter = try Greeter.init(init.gpa, init.io, .{ .dry_run = validate });
+    defer greeter.deinit();
 
     var bin_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const bin_len = try std.process.executableDirPath(init.io, &bin_buffer);
     const prefix = std.Io.Dir.path.dirname(bin_buffer[0..bin_len]) orelse
         return error.InvalidInstallPath;
-    const config = try lua.runInitFile(&lua_context, arena, prefix, res.args.config, validate);
-    terminal_color = Terminal.Color.init(&config.mode_color) catch |err| {
+    const config = try greeter.loadConfig(arena, prefix, res.args.config, validate);
+    greeter.terminal_color = Terminal.Color.init(&config.mode_color) catch |err| {
         std.log.err("tily.setup.mode_color: truecolor requires -Dtruecolor-support=true", .{});
         return err;
     };
@@ -239,7 +234,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
 
     try tb.init();
     defer tb.shutdown() catch {};
-    try terminal_color.apply();
+    try greeter.terminal_color.apply();
 
     const screen: Rect = .{ .x = 0, .y = 0, .width = try tb.width(), .height = try tb.height() };
 
@@ -254,15 +249,15 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
         .block_ramp = config.animation.block_ramp,
     });
     defer anim.deinit();
-    if (lua_context.animations.selected) |handle| try handle.prepare(&anim);
+    if (greeter.animations.selected) |handle| try handle.prepare(&anim);
 
     var sessions: ?zgsld.ipc.SessionList = null;
     defer if (sessions) |*list| list.deinit();
     var accounts: ?zgsld.users.UserList = null;
     defer if (accounts) |*list| list.deinit();
-    lua_context.ui.style = .{
+    greeter.ui.style = .{
         .prompt_mask = config.prompt.mask,
-        .error_fg = terminal_color.namedColor(.red, .{}),
+        .error_fg = greeter.terminal_color.namedColor(.red, .{}),
     };
     var response_buffer: [Fields.response_capacity]u8 = undefined;
     var fields = Fields.init(init.gpa, &response_buffer, .{
@@ -302,10 +297,10 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
     try login.requestAutologin();
 
     const start_ms = time.nowMs(init.io);
-    lua_context.timers.start(start_ms);
-    lua_context.idle.start(start_ms);
-    var greeter: Greeter = .{
-        .context = &lua_context,
+    greeter.timers.start(start_ms);
+    greeter.idle.start(start_ms);
+    var event_loop: Greeter.EventLoop = .{
+        .greeter = &greeter,
         .login = &login,
         .anim = &anim,
         .renderer = .init(config.animation, start_ms),
@@ -318,7 +313,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
             break :detect .{ .fd = fds.tty_fd, .number = number };
         },
     };
-    try greeter.run();
+    try event_loop.run();
 }
 
 fn loadUsers(io: std.Io, fields: *Fields, preview: bool) !?zgsld.users.UserList {
@@ -359,7 +354,7 @@ fn loadSessions(
     arena: std.mem.Allocator,
     fields: *Fields,
     connection: *zgsld.ipc.Connection,
-    config: *const lua.Config,
+    config: *const GreeterConfig,
 ) !?zgsld.ipc.SessionList {
     const allocator = fields.allocator;
     const result = connection.listSessions(io, allocator);

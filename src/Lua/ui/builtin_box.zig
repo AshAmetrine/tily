@@ -1,7 +1,7 @@
 const zlua = @import("zlua");
 const LoginBox = @import("../../Ui.zig").LoginBox;
 const Terminal = @import("../../terminal.zig");
-const Context = @import("../Context.zig");
+const Greeter = @import("../../Greeter.zig");
 const Scope = @import("../Scope.zig");
 const config = @import("../setup.zig");
 const canvas = @import("canvas.zig");
@@ -15,7 +15,7 @@ pub const scope: Scope = .{
     .exports = &.{
         .{
             .name = "setup",
-            .callback = .withContext(setup),
+            .callback = .withGreeter(setup),
             .signature = .{ .function = .{
                 .params = &.{.{ .name = "opts", .type = namespace ++ ".Options" }},
             } },
@@ -23,7 +23,7 @@ pub const scope: Scope = .{
         },
         .{
             .name = "layout",
-            .callback = .withContext(layout),
+            .callback = .withGreeter(layout),
             .signature = .{ .function = .{
                 .params = canvas.layout_params,
                 .returns = &.{"Layout"},
@@ -42,9 +42,9 @@ pub const scope: Scope = .{
     }},
 };
 
-fn setup(lua: *Lua, context: *Context) i32 {
-    const startup = context.requireStartup(lua, namespace ++ ".setup");
-    context.ui.login_box.options = config.readValue(
+fn setup(lua: *Lua, greeter: *Greeter) i32 {
+    const startup = greeter.lua.requireStartup(lua, namespace ++ ".setup");
+    greeter.ui.login_box.options = config.readValue(
         lua,
         startup.allocator,
         1,
@@ -54,10 +54,10 @@ fn setup(lua: *Lua, context: *Context) i32 {
     return 0;
 }
 
-fn layout(lua: *Lua, context: *Context) i32 {
-    const frame = context.requireLayout(lua, namespace ++ ".layout");
+fn layout(lua: *Lua, greeter: *Greeter) i32 {
+    const frame = greeter.lua.requireLayout(lua, namespace ++ ".layout");
     const bounds = frame.box;
-    const box = context.ui.login_box.resolve(frame.view, bounds);
+    const box = greeter.ui.login_box.resolve(frame.view, bounds);
     pushValue(lua, .{
         .bounds = Rect{
             .x = bounds.x - frame.screen.x,
@@ -76,19 +76,19 @@ const Pass = enum { draw_scene, draw_foreground, draw_background, draw_content }
 fn draw(comptime pass: Pass, comptime doc: []const u8) Scope.Export {
     const name = @tagName(pass);
     const Callback = struct {
-        fn call(lua: *Lua, context: *Context) i32 {
-            const frame = context.requireDraw(lua, namespace ++ "." ++ name);
+        fn call(lua: *Lua, greeter: *Greeter) i32 {
+            const frame = greeter.lua.requireDraw(lua, namespace ++ "." ++ name);
             const view = frame.view orelse
                 lua.raiseErrorStr(namespace ++ "." ++ name ++ " needs a UI component", .{});
             if ((pass == .draw_content or pass == .draw_foreground) and frame.pass == .draw_scene) {
                 lua.raiseErrorStr(namespace ++ "." ++ name ++ " needs a foreground pass", .{});
             }
-            const box = &context.ui.login_box;
+            const box = &greeter.ui.login_box;
             const bounds = frame.layout.bounds;
             const result = switch (pass) {
                 .draw_scene => box.drawScene(bounds),
                 .draw_background => box.drawBackground(bounds),
-                .draw_foreground => box.drawForeground(view, bounds, context.activeKeymapLabel()),
+                .draw_foreground => box.drawForeground(view, bounds, greeter.activeKeymapLabel()),
                 .draw_content => box.drawContent(view, bounds),
             };
             result catch |err|
@@ -98,7 +98,7 @@ fn draw(comptime pass: Pass, comptime doc: []const u8) Scope.Export {
     };
     return .{
         .name = name,
-        .callback = .withContext(Callback.call),
+        .callback = .withGreeter(Callback.call),
         .signature = .{ .function = canvas.draw_signature },
         .doc = doc,
     };

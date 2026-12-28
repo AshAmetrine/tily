@@ -1,7 +1,7 @@
 const std = @import("std");
 const zlua = @import("zlua");
 const Terminal = @import("../../terminal.zig");
-const Context = @import("../Context.zig");
+const Greeter = @import("../../Greeter.zig");
 const Scope = @import("../Scope.zig");
 const Keymap = @import("../keymap.zig");
 const canvas = @import("canvas.zig");
@@ -15,7 +15,7 @@ pub const scope: Scope = .{
     .exports = &.{
         .{
             .name = "layout",
-            .callback = .withContext(layout),
+            .callback = .withGreeter(layout),
             .signature = .{ .function = .{
                 .params = canvas.layout_params,
                 .returns = &.{"Layout?"},
@@ -25,7 +25,7 @@ pub const scope: Scope = .{
         },
         .{
             .name = "draw_foreground",
-            .callback = .withContext(drawForeground),
+            .callback = .withGreeter(drawForeground),
             .signature = .{ .function = canvas.draw_signature },
             .doc = "Draws function keys and their descriptions, skipping hints that don't fit.",
         },
@@ -39,10 +39,10 @@ pub fn hintRow(builtin: bool, frame: canvas.LayoutFrame) ?Rect {
     return .{ .x = screen.x, .y = screen.y, .width = screen.width, .height = 1 };
 }
 
-fn layout(lua: *Lua, context: *Context) i32 {
-    const frame = context.requireLayout(lua, name ++ ".layout");
-    if (hintRow(context.ui.usesBuiltinInterface(), frame.*)) |row| {
-        if (drawHints(&context.keymaps, row, false) catch unreachable) {
+fn layout(lua: *Lua, greeter: *Greeter) i32 {
+    const frame = greeter.lua.requireLayout(lua, name ++ ".layout");
+    if (hintRow(greeter.ui.usesBuiltinInterface(), frame.*)) |row| {
+        if (drawHints(&greeter.keymaps, row, false) catch unreachable) {
             pushValue(lua, .{ .bounds = row });
             return 1;
         }
@@ -51,9 +51,9 @@ fn layout(lua: *Lua, context: *Context) i32 {
     return 1;
 }
 
-fn drawForeground(lua: *Lua, context: *Context) i32 {
-    const frame = context.requireDraw(lua, name ++ ".draw_foreground");
-    _ = drawHints(&context.keymaps, frame.layout.bounds, true) catch |err|
+fn drawForeground(lua: *Lua, greeter: *Greeter) i32 {
+    const frame = greeter.lua.requireDraw(lua, name ++ ".draw_foreground");
+    _ = drawHints(&greeter.keymaps, frame.layout.bounds, true) catch |err|
         lua.raiseErrorStr(name ++ ".draw_foreground: %s", .{@errorName(err).ptr});
     return 0;
 }

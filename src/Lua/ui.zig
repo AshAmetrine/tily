@@ -1,15 +1,17 @@
 const std = @import("std");
 const Layer = @import("../Layer.zig");
 const zlua = @import("zlua");
+const Phase = @import("../Lua.zig").Phase;
 const Ui = @import("../Ui.zig");
 const Fields = @import("../Login.zig").Fields;
 const Terminal = @import("../terminal.zig");
 const Rect = Terminal.Rect;
-const Context = @import("Context.zig");
+const Greeter = @import("../Greeter.zig");
 const Scope = @import("Scope.zig");
 const stack = @import("stack.zig");
+const input = @import("ui/input.zig");
 const prompt = @import("ui/prompt.zig");
-const key_hints = @import("ui/key_hints.zig");
+pub const key_hints = @import("ui/key_hints.zig");
 const builtin_box = @import("ui/builtin_box.zig");
 pub const canvas = @import("ui/canvas.zig");
 const Lua = zlua.Lua;
@@ -18,7 +20,7 @@ pub const scope: Scope = .{
     .exports = &.{
         .{
             .name = "add",
-            .callback = .withContext(add),
+            .callback = .withGreeter(add),
             .signature = .{ .function = .{
                 .params = &.{
                     .{ .name = "component", .type = "tily.ui.Component" },
@@ -30,7 +32,7 @@ pub const scope: Scope = .{
         },
         .{
             .name = "set",
-            .callback = .withContext(set),
+            .callback = .withGreeter(set),
             .signature = .{ .function = .{
                 .params = &.{.{ .name = "components", .type = "tily.ui.Component[]|nil" }},
             } },
@@ -38,13 +40,13 @@ pub const scope: Scope = .{
         },
         .{
             .name = "refresh_layout",
-            .callback = .withContext(refreshLayout),
+            .callback = .withGreeter(refreshLayout),
             .signature = .{ .function = .{} },
             .doc = "Recalculates the layout before the next draw.",
         },
         .{
             .name = "focus",
-            .callback = .withContext(focus),
+            .callback = .withGreeter(focus),
             .signature = .{ .function = .{
                 .params = &.{.{ .name = "id", .type = "Field" }},
             } },
@@ -52,13 +54,13 @@ pub const scope: Scope = .{
         },
         .{
             .name = "hide",
-            .callback = .withContext(hide),
+            .callback = .withGreeter(hide),
             .signature = .{ .function = .{} },
             .doc = "Hides the greeter UI and suspends login input while animations continue.",
         },
         .{
             .name = "show",
-            .callback = .withContext(show),
+            .callback = .withGreeter(show),
             .signature = .{ .function = .{} },
             .doc = "Shows the greeter UI.",
         },
@@ -168,7 +170,7 @@ pub const scope: Scope = .{
     },
     .scopes = Scope.named(.{
         .prompt = prompt.scope,
-        .input = @import("ui/input.zig").scope,
+        .input = input.scope,
         .navigation = navigation_scope,
         .builtin = @as(Scope, .{ .scopes = Scope.named(.{
             .login_box = builtin_box.scope,
@@ -182,12 +184,12 @@ const navigation_scope: Scope = .{
 };
 
 pub const Component = struct {
-    context: *Context,
+    greeter: *Greeter,
     ref: i32,
     number: u32,
 
     pub fn clone(self: Component) Component {
-        const lua = self.context.lua;
+        const lua = self.greeter.lua.state;
         _ = lua.getIndexRaw(zlua.registry_index, self.ref);
         var copy = self;
         copy.ref = lua.ref(zlua.registry_index);
@@ -195,11 +197,11 @@ pub const Component = struct {
     }
 
     pub fn deinit(self: Component) void {
-        self.context.lua.unref(zlua.registry_index, self.ref);
+        self.greeter.lua.state.unref(zlua.registry_index, self.ref);
     }
 
     pub fn resolve(self: Component, frame: canvas.LayoutFrame) !?canvas.ResolvedLayout {
-        const lua = self.context.lua;
+        const lua = self.greeter.lua.state;
         const top = lua.getTop();
         defer lua.setTop(top);
         return resolveLayout(self, frame) catch |err|
@@ -212,25 +214,25 @@ pub const Component = struct {
         err: anyerror,
     ) error{ComponentFailed} {
         const message = if (err == error.LuaRuntime)
-            self.context.lua.toString(-1) catch @errorName(err)
+            self.greeter.lua.state.toString(-1) catch @errorName(err)
         else
             @errorName(err);
         std.log.scoped(.lua_ui).err("component {d} {s}: {s}; using built-in layout", .{
             self.number, callback, message,
         });
-        self.context.callbackFailed();
+        self.greeter.callbackFailed();
         return error.ComponentFailed;
     }
 
     pub fn hasUpdate(self: Component) bool {
-        const lua = self.context.lua;
+        const lua = self.greeter.lua.state;
         _ = lua.getIndexRaw(zlua.registry_index, self.ref);
         defer lua.pop(1);
         return stack.rawFieldType(lua, -1, "update") != .nil;
     }
 
     pub fn update(self: Component, screen: Rect, elapsed_ms: i64) !bool {
-        const lua = self.context.lua;
+        const lua = self.greeter.lua.state;
         const top = lua.getTop();
         defer lua.setTop(top);
 
@@ -238,23 +240,34 @@ pub const Component = struct {
         if (stack.getRawField(lua, -1, "update") == .nil) return false;
         stack.pushValue(lua, screen);
         lua.pushNumber(@floatFromInt(elapsed_ms));
-        self.context.call(.update, .{ .args = 2 }) catch |err|
+        self.greeter.lua.call(.update, .{ .args = 2 }) catch |err|
             return self.reportFailure("update", err);
         // The callback can remove itself without requesting another layout.
         return stack.rawFieldType(lua, -1, "update") != .nil;
     }
 
-    pub fn draw(self: Component, frame: canvas.Frame) !void {
-        const callback = @tagName(frame.pass);
-        const lua = self.context.lua;
+    pub fn draw(
+        self: Component,
+        pass: canvas.Pass,
+        layout: *const canvas.ResolvedLayout,
+        view: canvas.View,
+    ) !void {
+        const callback = @tagName(pass);
+        const lua = self.greeter.lua.state;
         const top = lua.getTop();
         defer lua.setTop(top);
 
         if (pushCallback(lua, self.ref, callback) == .nil) return;
-        canvas.push(lua, self.context);
-        pushLoginState(lua, frame.view.?);
-        stack.pushValue(lua, frame.layout.bounds);
-        self.context.call(.{ .draw = &frame }, .{ .args = 3 }) catch |err|
+        canvas.push(lua, self.greeter);
+        pushLoginState(lua, view);
+        stack.pushValue(lua, layout.bounds);
+        const frame: canvas.Frame = .{
+            .terminal_color = &self.greeter.terminal_color,
+            .layout = layout,
+            .pass = pass,
+            .view = view,
+        };
+        self.greeter.lua.call(.{ .draw = &frame }, .{ .args = 3 }) catch |err|
             return self.reportFailure(callback, err);
     }
 };
@@ -268,13 +281,13 @@ fn pushCallback(lua: *Lua, ref: i32, name: [:0]const u8) zlua.LuaType {
     return kind;
 }
 
-fn hide(_: *Lua, context: *Context) i32 {
-    context.setHidden(true);
+fn hide(_: *Lua, greeter: *Greeter) i32 {
+    greeter.setHidden(true);
     return 0;
 }
 
-fn show(_: *Lua, context: *Context) i32 {
-    context.setHidden(false);
+fn show(_: *Lua, greeter: *Greeter) i32 {
+    greeter.setHidden(false);
     return 0;
 }
 
@@ -296,14 +309,18 @@ fn validateComponent(lua: *Lua, index: i32, position: c_int) void {
     }
 }
 
-fn requireMutable(lua: *Lua, context: *Context, comptime name: []const u8) void {
-    if (context.phase == .layout or context.phase == .draw or context.phase == .update) {
-        lua.raiseErrorStr(name ++ " is unavailable during layout, update or drawing", .{});
+fn requireMutable(lua: *Lua, phase: Phase, comptime name: []const u8) void {
+    switch (phase) {
+        .layout, .draw, .update => lua.raiseErrorStr(
+            name ++ " is unavailable during layout, update or drawing",
+            .{},
+        ),
+        else => {},
     }
 }
 
-fn add(lua: *Lua, context: *Context) i32 {
-    requireMutable(lua, context, "tily.ui.add");
+fn add(lua: *Lua, greeter: *Greeter) i32 {
+    requireMutable(lua, greeter.lua.phase, "tily.ui.add");
     validateComponent(lua, 1, 1);
     const layer = switch (lua.typeOf(2)) {
         .none, .nil => Layer.foreground,
@@ -317,11 +334,11 @@ fn add(lua: *Lua, context: *Context) i32 {
         else => lua.raiseErrorStr("tily.ui.add expects an options table", .{}),
     };
     const item: Component = .{
-        .context = context,
+        .greeter = greeter,
         .ref = stack.refValue(lua, 1),
-        .number = @intCast(context.ui.scriptCount() + 1),
+        .number = @intCast(greeter.ui.scriptCount() + 1),
     };
-    context.ui.append(.{
+    greeter.ui.append(.{
         .kind = .{ .script = item },
         .layer = layer,
     }) catch {
@@ -331,9 +348,9 @@ fn add(lua: *Lua, context: *Context) i32 {
     return 0;
 }
 
-fn set(lua: *Lua, context: *Context) i32 {
-    requireMutable(lua, context, "tily.ui.set");
-    const state = &context.ui;
+fn set(lua: *Lua, greeter: *Greeter) i32 {
+    requireMutable(lua, greeter.lua.phase, "tily.ui.set");
+    const state = &greeter.ui;
     if (lua.typeOf(1) == .nil) {
         state.set(null);
         return 0;
@@ -357,7 +374,7 @@ fn set(lua: *Lua, context: *Context) i32 {
     for (components, 1..) |*component, i| {
         _ = lua.getIndexRaw(1, @intCast(i));
         const item: Component = .{
-            .context = context,
+            .greeter = greeter,
             .ref = lua.ref(zlua.registry_index),
             .number = @intCast(i),
         };
@@ -367,43 +384,47 @@ fn set(lua: *Lua, context: *Context) i32 {
     return 0;
 }
 
-fn refreshLayout(lua: *Lua, context: *Context) i32 {
-    if (context.phase == .layout or context.phase == .draw)
+fn refreshLayout(lua: *Lua, greeter: *Greeter) i32 {
+    if (greeter.lua.phase == .layout or greeter.lua.phase == .draw)
         lua.raiseErrorStr("tily.ui.refresh_layout is unavailable during layout or drawing", .{});
-    // The current entries remain valid until the next frame, even during a tick.
-    context.ui.refreshAt(.layout, 0);
+    // Defer layout changes until the next frame.
+    greeter.ui.refreshAt(.layout, 0);
     return 0;
 }
 
-fn focus(lua: *Lua, context: *Context) i32 {
-    if (context.phase == .layout or context.phase == .draw)
+fn focus(lua: *Lua, greeter: *Greeter) i32 {
+    if (greeter.lua.phase == .layout or greeter.lua.phase == .draw)
         lua.raiseErrorStr("tily.ui.focus is unavailable during layout or drawing", .{});
     const id = canvas.fieldId(lua, 1) orelse lua.raiseErrorStr("unknown login field", .{});
-    context.ui.requestFocus(context, id);
+    greeter.ui.requestFocus(id, greeter.login, &greeter.keymaps);
     return 0;
 }
 
 fn navigation(comptime direction: Fields.Direction) Scope.Export {
     const name = @tagName(direction);
     const Callback = struct {
-        fn call(lua: *Lua, context: *Context) i32 {
-            const inputs = context.focusedFields() orelse return 0;
-            context.ui.prepareInput(context, context.phase.event.animation.win) catch |err|
+        fn call(lua: *Lua, greeter: *Greeter) i32 {
+            const inputs = greeter.lua.focusedFields() orelse return 0;
+            greeter.ui.prepareInput(
+                greeter.login.?,
+                &greeter.keymaps,
+                greeter.lua.phase.event.animation.win,
+            ) catch |err|
                 lua.raiseErrorStr("tily.ui.navigation." ++ name ++ ": %s", .{@errorName(err).ptr});
-            const mode = context.keymaps.loginMode(inputs);
+            const mode = greeter.keymaps.loginMode(inputs);
             const focus_before = inputs.focus;
-            context.ui.focusVisibleField(inputs);
-            inputs.navigate(&context.ui.layout.fields, direction);
+            greeter.ui.focusVisibleField(inputs);
+            inputs.navigate(&greeter.ui.layout.fields, direction);
             if (inputs.focus != focus_before) {
                 inputs.selectKeymap(mode);
-                context.ui.requestLayout();
+                greeter.ui.requestLayout();
             }
             return 0;
         }
     };
     return .{
         .name = name,
-        .callback = .withContext(Callback.call),
+        .callback = .withGreeter(Callback.call),
         .signature = .{ .function = .{} },
         .doc = switch (direction) {
             .left => "Moves the cursor left or selects the previous item.",
@@ -421,12 +442,12 @@ const Layout = struct {
 };
 
 fn resolveLayout(item: Component, frame: canvas.LayoutFrame) !?canvas.ResolvedLayout {
-    const lua = item.context.lua;
+    const lua = item.greeter.lua.state;
     if (pushCallback(lua, item.ref, "layout") == .nil) return error.ExpectedLayoutFunction;
     const screen = frame.screen;
     stack.pushValue(lua, screen);
     pushLoginState(lua, frame.view);
-    try item.context.call(.{ .layout = &frame }, .{ .args = 2, .results = 1 });
+    try item.greeter.lua.call(.{ .layout = &frame }, .{ .args = 2, .results = 1 });
     switch (lua.typeOf(-1)) {
         .nil => return null,
         .table => {},

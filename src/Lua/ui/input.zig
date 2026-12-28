@@ -1,6 +1,6 @@
 const zlua = @import("zlua");
 const Scope = @import("../Scope.zig");
-const Context = @import("../Context.zig");
+const Greeter = @import("../../Greeter.zig");
 const Input = @import("../../Input.zig");
 
 pub const scope: Scope = .{
@@ -32,18 +32,18 @@ fn action(
     doc: []const u8,
 ) Scope.Export {
     const Callback = struct {
-        fn call(_: *zlua.Lua, context: *Context) i32 {
-            const fields = context.focusedFields() orelse return 0;
+        fn call(_: *zlua.Lua, greeter: *Greeter) i32 {
+            const fields = greeter.lua.focusedFields() orelse return 0;
             const input = fields.focusedInput() orelse return 0;
             const had_input = fields.hasResponse();
             method(input);
-            if (fields.hasResponse() != had_input) context.ui.requestLayout();
+            if (fields.hasResponse() != had_input) greeter.ui.requestLayout();
             return 0;
         }
     };
     return .{
         .name = name,
-        .callback = .withContext(Callback.call),
+        .callback = .withGreeter(Callback.call),
         .signature = .{ .function = .{} },
         .doc = doc,
     };

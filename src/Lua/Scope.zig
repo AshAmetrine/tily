@@ -1,5 +1,5 @@
 const zlua = @import("zlua");
-const Context = @import("Context.zig");
+const Greeter = @import("../Greeter.zig");
 const Lua = zlua.Lua;
 
 const Scope = @This();
@@ -31,11 +31,11 @@ pub const Callback = union(enum) {
     plain: fn (*Lua) i32,
     contextual: fn (*Lua) i32,
 
-    pub fn withContext(comptime handler: fn (*Lua, *Context) i32) Callback {
+    pub fn withGreeter(comptime handler: fn (*Lua, *Greeter) i32) Callback {
         const Wrapper = struct {
             fn call(lua: *Lua) i32 {
-                const context = lua.toUserdata(Context, Lua.upvalueIndex(1)) catch unreachable;
-                return handler(lua, context);
+                const greeter = lua.toUserdata(Greeter, Lua.upvalueIndex(1)) catch unreachable;
+                return handler(lua, greeter);
             }
         };
         return .{ .contextual = Wrapper.call };
@@ -89,20 +89,20 @@ pub fn named(comptime definitions: anytype) []const Named {
     return &scopes;
 }
 
-pub fn push(comptime self: Scope, lua: *Lua, context: *Context) void {
+pub fn push(comptime self: Scope, lua: *Lua, greeter: *Greeter) void {
     lua.createTable(0, @intCast(self.exports.len + self.scopes.len));
     inline for (self.exports) |binding| {
         switch (binding.callback) {
             .plain => |callback| lua.pushFunction(zlua.wrap(callback)),
             .contextual => |callback| {
-                lua.pushLightUserdata(context);
+                lua.pushLightUserdata(greeter);
                 lua.pushClosure(zlua.wrap(callback), 1);
             },
         }
         lua.setField(-2, binding.name);
     }
     inline for (self.scopes) |child| {
-        child.scope.push(lua, context);
+        child.scope.push(lua, greeter);
         lua.setField(-2, child.name);
     }
 }

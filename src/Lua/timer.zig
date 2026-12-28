@@ -2,7 +2,7 @@ const std = @import("std");
 const zlua = @import("zlua");
 const time = @import("../time.zig");
 const Animation = @import("../Animation.zig");
-const Context = @import("Context.zig");
+const Greeter = @import("../Greeter.zig");
 const Scope = @import("Scope.zig");
 const stack = @import("stack.zig");
 const Lua = zlua.Lua;
@@ -10,19 +10,19 @@ const Lua = zlua.Lua;
 const methods = [_]Scope.Export{
     .{
         .name = "start",
-        .callback = .withContext(start),
+        .callback = .withGreeter(start),
         .signature = .{ .callable = "fun(self: tily.timer.Handle)" },
         .doc = "Starts the timer if it is stopped.",
     },
     .{
         .name = "stop",
-        .callback = .withContext(stop),
+        .callback = .withGreeter(stop),
         .signature = .{ .callable = "fun(self: tily.timer.Handle)" },
         .doc = "Stops the timer.",
     },
     .{
         .name = "restart",
-        .callback = .withContext(restart),
+        .callback = .withGreeter(restart),
         .signature = .{ .callable = "fun(self: tily.timer.Handle, delay_ms?: integer)" },
         .doc = "Restarts the timer, optionally changing its delay or interval.",
     },
@@ -33,7 +33,7 @@ pub const scope: Scope = .{
     .exports = &.{
         .{
             .name = "once",
-            .callback = .withContext(once),
+            .callback = .withGreeter(once),
             .signature = .{ .function = .{
                 .params = &.{
                     .{ .name = "delay_ms", .type = "integer" },
@@ -45,7 +45,7 @@ pub const scope: Scope = .{
         },
         .{
             .name = "interval",
-            .callback = .withContext(interval),
+            .callback = .withGreeter(interval),
             .signature = .{ .function = .{
                 .params = &.{
                     .{ .name = "period_ms", .type = "integer" },
@@ -74,15 +74,15 @@ const Timer = struct {
         return lua.toUserdata(Timer, -1) catch unreachable;
     }
 
-    fn schedule(self: *Timer, lua: *Lua, context: *Context, pair: i32, delay_ms: u32) void {
-        const state = &context.timers;
+    fn schedule(self: *Timer, lua: *Lua, greeter: *Greeter, pair: i32, delay_ms: u32) void {
+        const state = &greeter.timers;
         if (self.reference == null) {
             state.timers.ensureUnusedCapacity(state.allocator, 1) catch
                 lua.raiseErrorStr("unable to allocate timer", .{});
             self.reference = stack.refValue(lua, pair);
             state.timers.appendAssumeCapacity(self);
         }
-        const now_ms = if (context.phase == .startup) 0 else time.nowMs(context.io);
+        const now_ms = if (greeter.lua.phase == .startup) 0 else time.nowMs(greeter.io);
         self.delay_ms = delay_ms;
         self.deadline_ms = now_ms + delay_ms;
     }
@@ -118,14 +118,14 @@ pub const State = struct {
         return timer.deadline_ms;
     }
 
-    pub fn dispatch(self: *State, context: *Context, animation: *Animation) void {
-        const lua = context.lua;
+    pub fn dispatch(self: *State, greeter: *Greeter, animation: *Animation) void {
+        const lua = greeter.lua.state;
         if (self.timers.items.len == 0) return;
 
-        const due_ms = time.nowMs(context.io);
+        const due_ms = time.nowMs(greeter.io);
         while (self.earliest()) |timer| {
             if (timer.deadline_ms > due_ms) break;
-            context.ui.requestRedraw();
+            greeter.ui.requestRedraw();
 
             // Keep the timer alive during the callback.
             _ = lua.getIndexRaw(zlua.registry_index, timer.reference.?);
@@ -133,7 +133,8 @@ pub const State = struct {
             _ = lua.getIndexRaw(-1, 2);
             if (!timer.repeating) timer.cancel(lua, self);
 
-            const ok = context.callEvent(.{ .animation = animation }, "timer");
+            const ok = greeter.lua.callEvent(.{ .animation = animation }, "timer");
+            if (!ok) greeter.callbackFailed();
 
             // The callback may have stopped or restarted the timer.
             if (timer.reference == null or timer.deadline_ms > due_ms) continue;
@@ -142,22 +143,22 @@ pub const State = struct {
                 continue;
             }
 
-            const now_ms = time.nowMs(context.io);
+            const now_ms = time.nowMs(greeter.io);
             const elapsed = now_ms - timer.deadline_ms;
             timer.deadline_ms = now_ms + timer.delay_ms - @mod(elapsed, timer.delay_ms);
         }
     }
 };
 
-fn once(lua: *Lua, context: *Context) i32 {
-    return create(lua, context, false);
+fn once(lua: *Lua, greeter: *Greeter) i32 {
+    return create(lua, greeter, false);
 }
 
-fn interval(lua: *Lua, context: *Context) i32 {
-    return create(lua, context, true);
+fn interval(lua: *Lua, greeter: *Greeter) i32 {
+    return create(lua, greeter, true);
 }
 
-fn create(lua: *Lua, context: *Context, repeating: bool) i32 {
+fn create(lua: *Lua, greeter: *Greeter, repeating: bool) i32 {
     const delay_ms = stack.readDuration(lua, 1, "timer duration");
     if (lua.typeOf(2) != .function) lua.raiseErrorStr("expected a timer callback", .{});
 
@@ -171,30 +172,30 @@ fn create(lua: *Lua, context: *Context, repeating: bool) i32 {
 
     lua.createTable(0, methods.len);
     inline for (methods) |method| {
-        lua.pushLightUserdata(context);
+        lua.pushLightUserdata(greeter);
         lua.pushValue(pair);
         lua.pushClosure(zlua.wrap(method.callback.contextual), 2);
         lua.setField(-2, method.name);
     }
 
-    timer.schedule(lua, context, pair, delay_ms);
+    timer.schedule(lua, greeter, pair, delay_ms);
     return 1;
 }
 
-fn start(lua: *Lua, context: *Context) i32 {
+fn start(lua: *Lua, greeter: *Greeter) i32 {
     const timer = Timer.fromUpvalue(lua);
-    if (timer.reference == null) timer.schedule(lua, context, Lua.upvalueIndex(2), timer.delay_ms);
+    if (timer.reference == null) timer.schedule(lua, greeter, Lua.upvalueIndex(2), timer.delay_ms);
     return 0;
 }
 
-fn stop(lua: *Lua, context: *Context) i32 {
-    Timer.fromUpvalue(lua).cancel(lua, &context.timers);
+fn stop(lua: *Lua, greeter: *Greeter) i32 {
+    Timer.fromUpvalue(lua).cancel(lua, &greeter.timers);
     return 0;
 }
 
-fn restart(lua: *Lua, context: *Context) i32 {
+fn restart(lua: *Lua, greeter: *Greeter) i32 {
     const delay_ms = if (lua.isNoneOrNil(2)) null else stack.readDuration(lua, 2, "timer duration");
     const timer = Timer.fromUpvalue(lua);
-    timer.schedule(lua, context, Lua.upvalueIndex(2), delay_ms orelse timer.delay_ms);
+    timer.schedule(lua, greeter, Lua.upvalueIndex(2), delay_ms orelse timer.delay_ms);
     return 0;
 }

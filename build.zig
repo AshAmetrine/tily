@@ -137,7 +137,7 @@ fn addLuaDefs(b: *std.Build) !void {
         .x11 = false,
     });
     const lua = b.createModule(.{
-        .root_source_file = b.path("src/lua.zig"),
+        .root_source_file = b.path("src/Lua.zig"),
         .imports = &.{
             .{ .name = "zlua", .module = zlua.module("zlua") },
             .{ .name = "zgsld", .module = zgsld.module("greeter") },

@@ -1,187 +1,167 @@
 const std = @import("std");
 const tb = @import("termbox2");
-const zgsld = @import("zgsld");
+const Lua = @import("Lua.zig");
 const time = @import("time.zig");
 const Animation = @import("Animation.zig");
+const Config = @import("Config.zig");
+const Commands = @import("Commands.zig");
+const Terminal = @import("terminal.zig");
 const Login = @import("Login.zig");
-const Renderer = @import("Renderer.zig");
-const LoginState = @import("LoginState.zig");
-const lua = @import("lua.zig");
-const Hooks = lua.Context.LoginHooks;
-const Idle = lua.Context.IdleState;
+const Ui = @import("Ui.zig");
 
 const Greeter = @This();
+pub const EventLoop = @import("Greeter/EventLoop.zig");
 
-context: *lua.Context,
-login: *Login,
-anim: *Animation,
-renderer: Renderer,
-preview: bool,
-state_dir: ?std.Io.Dir,
-next_poll_ms: i64,
-vt: ?struct { fd: std.posix.fd_t, number: u8 },
-vt_active: bool = true,
-buffered_event: ?tb.Event = null,
+lua: Lua,
+io: std.Io,
+terminal_color: Terminal.Color = .{},
+battery: Lua.system.battery.Cache,
+idle: Lua.idle.State = .{},
+timers: Lua.timer.State,
+animations: Lua.animation.State,
+keymaps: Lua.keymap.State,
+login: ?*const Login = null,
+hooks: Lua.login.State = .{},
+commands: Commands,
+ui: Ui,
 
-pub fn run(self: *Greeter) !void {
-    const context = self.context;
-    context.login = self.login;
-    defer context.login = null;
+pub const Options = struct {
+    dry_run: bool = false,
+};
 
-    while (true) {
-        const update = try self.updateLogin();
-        if (update == .accepted) return;
-        try self.poll();
-        try self.render(update == .notify_failure);
-
-        if (update == .notify_failure) {
-            try Hooks.notifyFailure(context, self.anim, self.anim.win);
-            context.ui.requestRedraw();
-            continue;
-        }
-        if (context.hooks.hasAction()) continue;
-
-        const event = try self.wait() orelse continue;
-        if (self.preview and event == .key and event.key.matches('c', .{ .ctrl = true })) return;
-        try self.handleEvent(event);
-    }
-}
-
-fn updateLogin(self: *Greeter) !enum { pending, notify_failure, accepted } {
-    const context = self.context;
-    const login = self.login;
-    const update = try login.update(time.nowMs(login.io));
-    if (update != .unchanged) context.ui.requestLayout();
-    var notify_failure = false;
-    switch (update) {
-        .cancelled => login.fields.selectKeymap(context.keymaps.navigation),
-        .auth_failed => notify_failure = context.hooks.reject(),
-        .authenticated => {
-            if (!Hooks.authenticate(context, self.anim)) try login.startSession();
-        },
-        .accepted => |selection| {
-            const ids = selection orelse return .accepted;
-            const dir = self.state_dir orelse return .accepted;
-            LoginState.save(dir, login.io, login.allocator, ids.user, ids.session) catch |err| {
-                std.log.warn("Unable to save login state ({t})", .{err});
-            };
-            return .accepted;
-        },
-        .unchanged, .changed => {},
-    }
-    const awaiting = login.state == .awaiting_session;
-    if (try Hooks.poll(context, self.anim, awaiting)) |action| {
-        switch (action) {
-            .start => try login.startSession(),
-            .cancel => try login.cancel(),
-        }
-        context.ui.requestLayout();
-    }
-    if (!context.allowsAnimationFocus()) context.setAnimationFocus(null);
-    return if (notify_failure) .notify_failure else .pending;
-}
-
-fn poll(self: *Greeter) !void {
-    const context = self.context;
-    context.timers.dispatch(context, self.anim);
-    const now_ms = time.nowMs(context.io);
-    const idle_due = self.vt_active and context.idle.isDue(now_ms);
-    if (now_ms < self.next_poll_ms and !idle_due) return;
-
-    context.commands.?.poll() catch |err| {
-        std.log.err("Lost ownership of a command child: {t}", .{err});
+pub fn init(
+    allocator: std.mem.Allocator,
+    io: std.Io,
+    options: Options,
+) !Greeter {
+    return .{
+        .lua = try .init(allocator),
+        .io = io,
+        .commands = .{ .allocator = allocator, .io = io, .dry_run = options.dry_run },
+        .battery = .init(allocator),
+        .animations = .{ .io = io },
+        .ui = .{ .allocator = allocator },
+        .keymaps = .{ .allocator = allocator },
+        .timers = .{ .allocator = allocator },
     };
-    if (self.vt) |tty| {
-        const active = zgsld.vt.active(context.io, tty.fd) catch tty.number;
-        const was_active = self.vt_active;
-        self.vt_active = active == tty.number;
-        if (!was_active and self.vt_active) {
-            Idle.reset(context, self.anim, now_ms);
-            try tb.invalidate();
-            context.ui.requestLayout();
-        }
+}
+
+pub fn deinit(self: *Greeter) void {
+    if (self.hooks.pending) |pending| self.ui.discard(pending.presentation.ui);
+    self.ui.deinit();
+    self.lua.deinit();
+    self.keymaps.deinit();
+    self.timers.deinit();
+    self.battery.deinit();
+    self.commands.deinit();
+}
+
+/// Keep the greeter and configuration arena alive until deinit.
+pub fn loadConfig(
+    self: *Greeter,
+    arena: std.mem.Allocator,
+    prefix: []const u8,
+    path: ?[]const u8,
+    validate: bool,
+) !Config {
+    self.lua.install(self);
+    try self.animations.registerBuiltins(self.lua.state, arena);
+    const config = try self.lua.runInitFile(self.io, arena, prefix, path, validate);
+    self.ui.setDefaultFromStartup();
+    return config;
+}
+
+pub fn dispatchKey(
+    self: *Greeter,
+    key: tb.Event.Key,
+    animation: *Animation,
+) enum { handled, ignored, login } {
+    const route = self.inputRoute();
+    if (!route.exclusive and key.matches(tb.Event.Key.escape, .{}) and self.escape()) {
+        return .handled;
     }
-    self.next_poll_ms = now_ms + 100;
-    if (idle_due and self.vt_active) Idle.dispatch(context, self.anim, now_ms);
-}
-
-fn render(self: *Greeter, failure_pending: bool) !void {
-    // Failure hooks can snapshot the back buffer even on an inactive VT.
-    if (!self.vt_active and !failure_pending) return;
-    const context = self.context;
-    const drawn = try self.renderer.render(
-        context,
-        self.anim,
-        time.nowMs(context.io),
-        self.vt_active,
-    );
-    if (drawn and self.vt_active) try tb.present();
-}
-
-fn wait(self: *Greeter) !?tb.Event {
-    const context = self.context;
-    const event = self.buffered_event orelse
-        try tb.Event.peek(context.io, self.waitTimeout()) orelse return null;
-    self.buffered_event = null;
-    if (event != .key or !event.key.matches(tb.Event.Key.escape, .{})) return event;
-
-    // Alt can arrive as Escape followed by a key. Only consume the second
-    // event if it is already available and the active map accepts the chord.
-    const mode = context.inputRoute().mode orelse return event;
-    if (!context.keymaps.hasAlt(mode)) return event;
-    const next = try tb.Event.peek(context.io, 0) orelse return event;
-    if (next == .key and !next.key.mods.alt) {
-        var alt = next.key;
-        alt.mods.alt = true;
-        if (context.keymaps.accepts(mode, alt)) return .{ .key = alt };
-    }
-    self.buffered_event = next;
-    return event;
-}
-
-fn waitTimeout(self: *const Greeter) u31 {
-    const context = self.context;
-    var deadline = self.next_poll_ms;
-    if (self.vt_active) {
-        if (!self.anim.win.isEmpty()) {
-            if (self.renderer.nextDeadline(context)) |ms| deadline = @min(deadline, ms);
-        }
-        if (context.idle.nextDeadline()) |idle_ms| deadline = @min(deadline, idle_ms);
-    }
-    if (context.timers.nextDeadline()) |timer_ms| deadline = @min(deadline, timer_ms);
-    return @intCast(@max(deadline - time.nowMs(context.io), 0));
-}
-
-fn handleEvent(self: *Greeter, event: tb.Event) !void {
-    const context = self.context;
-    const ui = &context.ui;
-    const key = switch (event) {
-        .key => |key| key,
-        .resize => |r| {
-            try self.anim.resize(.{ .x = 0, .y = 0, .width = r.w, .height = r.h });
-            ui.requestLayout();
-            return;
+    switch (self.keymaps.match(route, key)) {
+        .callback => |ref| {
+            self.lua.pushRef(ref);
+            if (!self.lua.callEvent(.{
+                .animation = animation,
+                .fields = route.fields,
+            }, "keybind")) self.callbackFailed();
         },
+        .consumed => {},
+        .unbound => return if (route.fields != null) .login else .ignored,
+    }
+    return .handled;
+}
+
+pub fn needsTick(self: *const Greeter) bool {
+    return self.animations.isRunning() or self.ui.needsTick();
+}
+
+pub fn requestRefresh(self: *Greeter, interval_ms: i64) void {
+    if (self.ui.hidden) return;
+    const phase: Ui.Refresh = switch (self.lua.phase) {
+        .layout => .layout,
+        .draw => |frame| if (frame.view != null) .draw else return,
         else => return,
     };
+    self.ui.refreshAt(phase, time.nowMs(self.io) + interval_ms);
+}
 
-    const was_hidden = ui.hidden;
-    Idle.onKey(context, self.anim);
-    const login = self.login;
-    if (try login.cancelAutologinOnKey()) {
-        ui.requestLayout();
-        return;
-    }
-    if (was_hidden and !ui.hidden) return;
+pub fn inputRoute(self: *const Greeter) Lua.keymap.State.Route {
+    const login = if (self.ui.hidden) null else self.login;
+    const fields = if (login) |active| active.inputFields() else null;
+    return self.keymaps.route(fields, self.animations.keyboard_focus);
+}
 
-    try ui.prepareInput(context, self.anim.win);
-    switch (context.dispatchKey(key, self.anim)) {
-        .ignored => return,
-        .handled => {},
-        .login => {
-            ui.focusVisibleField(login.fields);
-            if (try login.handle(&ui.layout.fields, key)) ui.requestLayout();
-        },
+fn escape(self: *Greeter) bool {
+    if (!self.hooks.cancel()) {
+        if (self.ui.hidden) {
+            self.setHidden(false);
+        } else if (self.animations.keyboard_focus != null) {
+            self.setAnimationFocus(null);
+        } else return false;
     }
-    ui.requestRedraw();
+    self.keymaps.resetPrefix();
+    return true;
+}
+
+pub fn allowsAnimationFocus(self: *const Greeter) bool {
+    const login = self.login orelse return true;
+    return login.isIdle() or self.hooks.pending != null;
+}
+
+pub fn setHidden(self: *Greeter, hidden: bool) void {
+    self.ui.setHidden(hidden, self.lua.phase == .layout);
+}
+
+pub fn setAnimationFocus(self: *Greeter, focus: ?Lua.animation.Focus) void {
+    if (std.meta.eql(self.animations.keyboard_focus, focus)) return;
+    if (focus != null) {
+        if (self.login) |login| login.fields.selectKeymap(null);
+    }
+    self.animations.keyboard_focus = focus;
+    self.keymaps.resetPrefix();
+    self.ui.requestRedraw();
+}
+
+pub fn activeKeymapIndex(self: *const Greeter) ?usize {
+    const route = self.inputRoute();
+    const mode = route.mode orelse return null;
+    return mode.index;
+}
+
+pub fn activeKeymapLabel(self: *const Greeter) ?[]const u8 {
+    const index = self.activeKeymapIndex() orelse return null;
+    return self.keymaps.modeLabel(index);
+}
+
+pub fn callbackFailed(self: *Greeter) void {
+    if (self.hooks.cancel()) return;
+    if (!self.inputRoute().exclusive) return;
+
+    if (self.animations.hasExclusiveFocus()) self.setAnimationFocus(null);
+    self.keymaps.exclusive = null;
+    self.keymaps.resetPrefix();
+    self.setHidden(false);
 }

@@ -5,11 +5,10 @@ const Login = @import("Login.zig");
 const Fields = Login.Fields;
 const Layer = @import("Layer.zig");
 const Rect = @import("terminal.zig").Rect;
-const Context = @import("lua/Context.zig");
-const script = @import("lua/ui.zig");
-const canvas = script.canvas;
-const key_hints = @import("lua/ui/key_hints.zig");
-const Keymaps = @import("lua/keymap.zig").State;
+const Lua = @import("Lua.zig");
+const canvas = Lua.ui.canvas;
+const key_hints = Lua.ui.key_hints;
+const Keymaps = Lua.keymap.State;
 const log = std.log.scoped(.lua_ui);
 
 const Ui = @This();
@@ -18,7 +17,7 @@ pub const View = @import("Ui/View.zig");
 pub const LoginBox = @import("Ui/LoginBox.zig");
 
 pub const Component = struct {
-    kind: union(enum) { login_box, key_hints, script: script.Component },
+    kind: union(enum) { login_box, key_hints, script: Lua.ui.Component },
     layer: u8 = Layer.foreground,
 };
 
@@ -219,11 +218,12 @@ pub fn focusVisibleField(self: *Ui, inputs: *Fields) void {
     self.requestLayout();
 }
 
-pub fn requestFocus(self: *Ui, context: *Context, id: Fields.Field) void {
+pub fn requestFocus(self: *Ui, id: Fields.Field, login: ?*const Login, keymaps: *Keymaps) void {
     self.pending_focus = id;
-    const inputs = context.loginFields() orelse return;
-    if (self.layoutDue(time.nowMs(context.io))) return;
-    if (self.resolveFocus(&context.keymaps, inputs)) self.requestLayout();
+    const active = login orelse return;
+    const fields = active.inputFields() orelse return;
+    if (self.layoutDue(time.nowMs(active.io))) return;
+    if (self.resolveFocus(keymaps, fields)) self.requestLayout();
 }
 
 fn resolveFocus(self: *Ui, keymaps: *Keymaps, inputs: *Fields) bool {
@@ -244,18 +244,23 @@ fn resolveFocus(self: *Ui, keymaps: *Keymaps, inputs: *Fields) bool {
 }
 
 // Callbacks can change the field order before the next draw.
-pub fn prepareInput(self: *Ui, context: *Context, screen: Rect) !void {
-    const now_ms = time.nowMs(context.io);
+pub fn prepareInput(
+    self: *Ui,
+    login: *const Login,
+    keymaps: *Keymaps,
+    screen: Rect,
+) !void {
+    const now_ms = time.nowMs(login.io);
     if (!self.layoutDue(now_ms)) return;
 
     var buffer: View.Buffer = undefined;
-    const view: View = .init(context.login.?, self.style, &buffer);
-    try self.rebuild(context, screen, view, now_ms);
+    const view: View = .init(login, self.style, &buffer);
+    try self.rebuild(keymaps, screen, view, now_ms);
 }
 
 pub fn rebuild(
     self: *Ui,
-    context: *Context,
+    keymaps: *Keymaps,
     screen: Rect,
     view: View,
     now_ms: i64,
@@ -286,14 +291,14 @@ pub fn rebuild(
                 break;
             }
         }
-        if (!self.resolveFocus(&context.keymaps, view.fields)) return;
+        if (!self.resolveFocus(keymaps, view.fields)) return;
     } else {
         if (!was_fallback) log.warn("unstable UI focus; using built-in layout", .{});
     }
 
     try self.resolveAll(frame, defaults[0..1]);
     self.layout.fallback = true;
-    _ = self.resolveFocus(&context.keymaps, view.fields);
+    _ = self.resolveFocus(keymaps, view.fields);
 }
 
 fn resolveAll(
@@ -343,7 +348,8 @@ pub fn update(self: *Ui, screen: Rect, now_ms: i64) void {
 
 pub fn draw(
     self: *Ui,
-    context: *Context,
+    keymaps: *const Keymaps,
+    label: ?[]const u8,
     view: View,
     layer: u8,
 ) !bool {
@@ -357,14 +363,13 @@ pub fn draw(
                     try self.login_box.drawScene(layout.bounds);
                 }
                 if (layer == Layer.foreground) {
-                    const label = context.activeKeymapLabel();
                     try self.login_box.drawForeground(view, layout.bounds, label);
                 }
                 continue;
             },
             .key_hints => {
                 if (layer == Layer.foreground) {
-                    _ = try key_hints.drawHints(&context.keymaps, layout.bounds, true);
+                    _ = try key_hints.drawHints(keymaps, layout.bounds, true);
                 }
                 continue;
             },
@@ -378,13 +383,7 @@ pub fn draw(
             };
             if (layer != pass_layer) continue;
 
-            const frame: canvas.Frame = .{
-                .terminal_color = context.terminal_color,
-                .layout = layout,
-                .pass = pass,
-                .view = view,
-            };
-            component.kind.script.draw(frame) catch {
+            component.kind.script.draw(pass, layout, view) catch {
                 self.disable();
                 return false;
             };
