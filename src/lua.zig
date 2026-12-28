@@ -157,7 +157,7 @@ pub const Runtime = struct {
         const focus_box = if (context.loginHasFocus()) context.login_box else null;
         const mode = context.activeMode(focus_box) orelse return event;
         const keymaps = &context.keymaps;
-        if (!keymaps.maps.items[mode.index].has_alt) return event;
+        if (!keymaps.maps.values()[mode.index].has_alt) return event;
         const next = try tb.Event.peek(io, 0) orelse return event;
         if (next == .key and !next.key.mods.alt) {
             var alt = next.key;
@@ -202,7 +202,7 @@ pub const Runtime = struct {
         }
 
         const mode = context.activeMode(focus_box) orelse return exclusive;
-        const map = &keymaps.maps.items[mode.index];
+        const map = &keymaps.maps.values()[mode.index];
         if (keymaps.findNode(mode, key, pending)) |node| {
             const binding = map.bindings.values()[node] orelse {
                 keymaps.pending = .{ .mode = mode, .node = node };

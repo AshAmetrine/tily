@@ -96,14 +96,14 @@ pub fn activeMode(self: *const Context, focus_box: ?*LoginBox) ?keymap.State.Mod
     return .{ .target = .login, .index = index };
 }
 
-pub fn activeKeymap(self: *const Context) ?*const keymap.Map {
+pub fn activeKeymapIndex(self: *const Context) ?usize {
     const mode = self.activeMode(self.login_box) orelse return null;
-    return &self.keymaps.maps.items[mode.index];
+    return mode.index;
 }
 
 pub fn activeKeymapLabel(self: *const Context) ?[]const u8 {
-    const map = self.activeKeymap() orelse return null;
-    return map.label;
+    const index = self.activeKeymapIndex() orelse return null;
+    return self.keymaps.maps.values()[index].label;
 }
 
 pub fn callbackFailed(self: *Context) void {

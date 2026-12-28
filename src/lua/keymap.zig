@@ -37,10 +37,9 @@ const BindingInfo = struct {
     desc: ?[]const u8,
 };
 
-pub const Map = struct {
+const Map = struct {
     const Edge = struct { parent: ?usize, key: EventKey };
 
-    name: []const u8,
     label: ?[]const u8,
     text_input: bool,
     has_alt: bool = false,
@@ -81,7 +80,7 @@ pub const State = struct {
 
     allocator: std.mem.Allocator,
     global: std.EnumArray(Key, ?Binding) = .initFill(null),
-    maps: std.ArrayList(Map) = .empty,
+    maps: std.array_hash_map.String(Map) = .empty,
     initial: ?usize = null,
     navigation: ?usize = null,
     exclusive: ?usize = null,
@@ -93,8 +92,7 @@ pub const State = struct {
         const owned_name = try self.allocator.dupe(u8, name);
         errdefer self.allocator.free(owned_name);
 
-        self.maps.appendAssumeCapacity(.{
-            .name = owned_name,
+        self.maps.putAssumeCapacityNoClobber(owned_name, .{
             .label = if (label) |text| try self.allocator.dupe(u8, text) else null,
             .text_input = text_input,
         });
@@ -115,7 +113,7 @@ pub const State = struct {
         if (desc) |value| binding.desc = try self.allocator.dupe(u8, value);
 
         const slot = if (mode) |index|
-            try self.maps.items[index].bind(self.allocator, name)
+            try self.maps.values()[index].bind(self.allocator, name)
         else
             self.global.getPtr(std.meta.stringToEnum(Key, name) orelse
                 return error.InvalidFunctionKey);
@@ -140,9 +138,13 @@ pub const State = struct {
         return binding.callback;
     }
 
+    pub fn getIndex(self: *const State, name: []const u8) ?usize {
+        return self.maps.getIndex(name);
+    }
+
     pub fn findNode(self: *const State, mode: Mode, event: EventKey, pending: ?Prefix) ?usize {
         const key = normalize(event);
-        const bindings = self.maps.items[mode.index].bindings;
+        const bindings = self.maps.values()[mode.index].bindings;
         if (pending) |prefix| {
             if (std.meta.eql(prefix.mode, mode)) {
                 if (bindings.getIndex(.{ .parent = prefix.node, .key = key })) |node| return node;
@@ -160,8 +162,8 @@ pub const State = struct {
         for (self.global.values) |slot| {
             if (slot) |binding| self.freeBinding(binding);
         }
-        for (self.maps.items) |*map| {
-            self.allocator.free(map.name);
+        for (self.maps.keys(), self.maps.values()) |name, *map| {
+            self.allocator.free(name);
             if (map.label) |label| self.allocator.free(label);
             for (map.bindings.values()) |slot| {
                 if (slot) |binding| self.freeBinding(binding);
@@ -169,13 +171,6 @@ pub const State = struct {
             map.bindings.deinit(self.allocator);
         }
         self.maps.deinit(self.allocator);
-    }
-
-    pub fn find(self: *const State, name: []const u8) ?usize {
-        for (self.maps.items, 0..) |map, index| {
-            if (std.mem.eql(u8, map.name, name)) return index;
-        }
-        return null;
     }
 };
 
@@ -253,7 +248,7 @@ fn register(lua: *Lua, context: *Context) i32 {
     _ = context.requireStartup(lua, "tily.keymap.register");
     const name = readName(lua, 1);
     const state = &context.keymaps;
-    if (state.find(name) != null) lua.raiseErrorStr("keymap already registered", .{});
+    if (state.maps.contains(name)) lua.raiseErrorStr("keymap already registered", .{});
 
     var text_input = false;
     var label: ?[]const u8 = null;
@@ -296,12 +291,12 @@ fn listBindings(lua: *Lua, context: *Context) i32 {
         lua.setIndexRaw(-2, index);
         index += 1;
     }
-    for (state.maps.items) |map| {
+    for (state.maps.keys(), state.maps.values()) |name, map| {
         for (map.bindings.values()) |slot| {
             const binding = slot orelse continue;
             stack.pushValue(lua, BindingInfo{
                 .key = binding.sequence.?,
-                .mode = map.name,
+                .mode = name,
                 .desc = binding.desc,
             });
             lua.setIndexRaw(-2, index);
@@ -312,9 +307,10 @@ fn listBindings(lua: *Lua, context: *Context) i32 {
 }
 
 fn get(lua: *Lua, context: *Context) i32 {
-    const map = context.activeKeymap();
-    stack.pushValue(lua, if (map) |active| active.name else null);
-    stack.pushValue(lua, if (map) |active| active.label else null);
+    const maps = &context.keymaps.maps;
+    const active = context.activeKeymapIndex();
+    stack.pushValue(lua, if (active) |i| maps.keys()[i] else null);
+    stack.pushValue(lua, if (active) |i| maps.values()[i].label else null);
     return 2;
 }
 
@@ -325,7 +321,7 @@ fn select(lua: *Lua, context: *Context) i32 {
         state.exclusive = null;
         return 0;
     }
-    const mode = state.find(readName(lua, 1)) orelse
+    const mode = state.getIndex(readName(lua, 1)) orelse
         lua.raiseErrorStr("unknown keymap mode", .{});
     if (lua.typeOf(2) == .table and stack.boolField(lua, 2, "exclusive")) {
         state.exclusive = mode;
@@ -337,7 +333,7 @@ fn select(lua: *Lua, context: *Context) i32 {
             .table => {
                 if (stack.getRawField(lua, 2, "navigation") != .nil) {
                     const name = readName(lua, -1);
-                    state.navigation = state.find(name) orelse
+                    state.navigation = state.getIndex(name) orelse
                         lua.raiseErrorStr("unknown navigation keymap", .{});
                 }
                 lua.pop(1);
@@ -371,7 +367,8 @@ fn set(lua: *Lua, context: *Context) i32 {
     _ = context.requireStartup(lua, "tily.keymap.set");
     const state = &context.keymaps;
     const mode = if (lua.typeOf(2) == .string)
-        state.find(readName(lua, 1)) orelse lua.raiseErrorStr("unknown keymap mode", .{})
+        state.getIndex(readName(lua, 1)) orelse
+            lua.raiseErrorStr("unknown keymap mode", .{})
     else
         null;
     const callback_index: i32 = if (mode != null) 3 else 2;

@@ -460,7 +460,7 @@ fn registerDefinition(lua: *Lua, context: *Context, name: []const u8) !void {
         const keymap_kind = stack.getRawField(lua, 2, "keymap");
         const mode = switch (keymap_kind) {
             .nil => null,
-            .string => context.keymaps.find(lua.toString(-1) catch unreachable) orelse
+            .string => context.keymaps.getIndex(lua.toString(-1) catch unreachable) orelse
                 return error.UnknownKeymap,
             else => return error.ExpectedKeymapName,
         };
