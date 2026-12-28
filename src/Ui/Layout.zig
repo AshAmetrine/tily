@@ -20,6 +20,7 @@ entries: std.ArrayList(Entry) = .empty,
 collisions: std.ArrayList(Rect) = .empty,
 layers: Layer.Set = .empty,
 fields: Fields.FieldList = .{},
+animated: bool = false,
 fallback: bool = false,
 
 pub fn deinit(self: *Layout, allocator: std.mem.Allocator) void {
@@ -32,6 +33,7 @@ pub fn clear(self: *Layout) void {
     self.collisions.clearRetainingCapacity();
     self.layers = .empty;
     self.fields = .{};
+    self.animated = false;
     self.fallback = false;
 }
 
@@ -40,8 +42,10 @@ pub fn append(
     allocator: std.mem.Allocator,
     view: Ui.View,
     entry: Entry,
+    animated: bool,
 ) !void {
     try self.entries.append(allocator, entry);
+    if (animated) self.animated = true;
     self.layers.set(Layer.scene);
     self.layers.set(Layer.foreground);
     self.layers.set(entry.component.layer);

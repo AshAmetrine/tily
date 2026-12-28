@@ -35,6 +35,7 @@ pub const Phase = union(enum) {
     startup: *Startup,
     event: Event,
     layout: *const canvas.LayoutFrame,
+    update,
     draw: *const canvas.Frame,
 };
 
@@ -139,6 +140,10 @@ pub fn callEvent(self: *Context, event: Event, name: []const u8) bool {
 
 pub fn focusedFields(self: *const Context) ?*Fields {
     return if (self.phase == .event) self.phase.event.fields else null;
+}
+
+pub fn needsTick(self: *const Context) bool {
+    return self.animations.isRunning() or self.ui.needsTick();
 }
 
 pub fn requestRefresh(self: *Context, interval_ms: i64) void {

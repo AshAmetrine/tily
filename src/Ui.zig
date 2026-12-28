@@ -50,6 +50,7 @@ refresh: struct {
     layout: i64 = std.math.maxInt(i64),
     draw: i64 = std.math.maxInt(i64),
 } = .{},
+started_ms: ?i64 = null,
 pending_focus: ?Fields.Field = null,
 
 pub fn setHidden(self: *Ui, hidden: bool, during_layout: bool) void {
@@ -130,6 +131,7 @@ pub fn append(self: *Ui, item: Component) !void {
         break :blk copy;
     };
     items[previous.len] = item;
+    // Appending keeps the running components' clock.
     self.active = .{ .owned = items };
     self.requestLayout();
 }
@@ -174,7 +176,9 @@ pub fn discard(self: *Ui, snapshot: Snapshot) void {
 
 fn replace(self: *Ui, interface: Interface) void {
     const previous = self.active;
+    const old_items = self.components();
     self.active = interface;
+    if (old_items.ptr != self.components().ptr) self.started_ms = null;
     if (previous == .owned) self.freeComponents(previous.owned);
     self.requestLayout();
 }
@@ -246,7 +250,7 @@ pub fn prepareInput(self: *Ui, context: *Context, screen: Rect) !void {
 
     var buffer: View.Buffer = undefined;
     const view: View = .init(context.login.?, self.style, &buffer);
-    try self.rebuild(context, screen, view);
+    try self.rebuild(context, screen, view, now_ms);
 }
 
 pub fn rebuild(
@@ -254,6 +258,7 @@ pub fn rebuild(
     context: *Context,
     screen: Rect,
     view: View,
+    now_ms: i64,
 ) !void {
     self.redraw_dirty = true;
     const was_fallback = self.layout.fallback;
@@ -268,6 +273,7 @@ pub fn rebuild(
         while (true) {
             self.layout_dirty = false;
             self.refresh = .{};
+            if (self.started_ms == null) self.started_ms = now_ms;
             try self.resolveAll(frame, self.components());
             if (!self.layout_dirty) break;
         }
@@ -306,15 +312,33 @@ fn resolveAll(
             .script => |item| item.resolve(frame) catch return self.disable(),
         };
         const layout = resolved orelse continue;
+        const animated = component.kind == .script and component.kind.script.hasUpdate();
         try self.layout.append(self.allocator, frame.view, .{
             .component = component,
             .layout = layout,
-        });
+        }, animated);
     }
 }
 
 pub fn scene(self: *const Ui) Animation.Scene {
     return .{ .collision = if (self.hidden) &.{} else self.layout.collisions.items };
+}
+
+pub fn needsTick(self: *const Ui) bool {
+    return !self.hidden and !self.layout_dirty and self.layout.animated;
+}
+
+pub fn update(self: *Ui, screen: Rect, now_ms: i64) void {
+    const elapsed_ms = now_ms - self.started_ms.?;
+    self.layout.animated = false;
+    for (self.layout.entries.items) |entry| {
+        if (self.hidden) break;
+        if (entry.component.kind != .script) continue;
+        const item = entry.component.kind.script;
+        const animated = item.update(screen, elapsed_ms) catch
+            return self.disable();
+        if (animated) self.layout.animated = true;
+    }
 }
 
 pub fn draw(

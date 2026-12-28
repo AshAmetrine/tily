@@ -138,6 +138,14 @@ pub const scope: Scope = .{
                 .doc = "Returns the component's layout. Return ``nil`` to hide it.",
             },
             .{
+                .name = "update",
+                .signature = "fun(screen: Rect, elapsed_ms: integer)",
+                .doc = "Advances the component on each tick while it is visible. " ++
+                    "After adding an update callback to an inactive component, " ++
+                    "call ``tily.ui.refresh_layout()``.",
+                .optional = true,
+            },
+            .{
                 .name = "draw",
                 .signature = "tily.ui.Draw",
                 .doc = "Draws the component on its configured layer.",
@@ -214,6 +222,28 @@ pub const Component = struct {
         return error.ComponentFailed;
     }
 
+    pub fn hasUpdate(self: Component) bool {
+        const lua = self.context.lua;
+        _ = lua.getIndexRaw(zlua.registry_index, self.ref);
+        defer lua.pop(1);
+        return stack.rawFieldType(lua, -1, "update") != .nil;
+    }
+
+    pub fn update(self: Component, screen: Rect, elapsed_ms: i64) !bool {
+        const lua = self.context.lua;
+        const top = lua.getTop();
+        defer lua.setTop(top);
+
+        _ = lua.getIndexRaw(zlua.registry_index, self.ref);
+        if (stack.getRawField(lua, -1, "update") == .nil) return false;
+        stack.pushValue(lua, screen);
+        lua.pushNumber(@floatFromInt(elapsed_ms));
+        self.context.call(.update, .{ .args = 2 }) catch |err|
+            return self.reportFailure("update", err);
+        // The callback can remove itself without requesting another layout.
+        return stack.rawFieldType(lua, -1, "update") != .nil;
+    }
+
     pub fn draw(self: Component, frame: canvas.Frame) !void {
         const callback = @tagName(frame.pass);
         const lua = self.context.lua;
@@ -255,7 +285,7 @@ fn validateComponent(lua: *Lua, index: i32, position: c_int) void {
     if (stack.rawFieldType(lua, index, "layout") != .function) {
         lua.raiseErrorStr("UI component %d: layout must be a function", .{position});
     }
-    const optional = comptime std.meta.fieldNames(canvas.Pass);
+    const optional = comptime [_][:0]const u8{"update"} ++ std.meta.fieldNames(canvas.Pass);
     for (optional) |name| {
         switch (stack.rawFieldType(lua, index, name)) {
             .nil, .function => {},
@@ -267,8 +297,8 @@ fn validateComponent(lua: *Lua, index: i32, position: c_int) void {
 }
 
 fn requireMutable(lua: *Lua, context: *Context, comptime name: []const u8) void {
-    if (context.phase == .layout or context.phase == .draw) {
-        lua.raiseErrorStr(name ++ " is unavailable during layout or drawing", .{});
+    if (context.phase == .layout or context.phase == .draw or context.phase == .update) {
+        lua.raiseErrorStr(name ++ " is unavailable during layout, update or drawing", .{});
     }
 }
 

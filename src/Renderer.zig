@@ -24,7 +24,7 @@ pub fn init(options: Config.AnimationOptions, now: i64) Renderer {
 
 pub fn nextDeadline(self: *const Renderer, context: *const lua.Context) ?i64 {
     const draw_ms = context.ui.drawDeadline(self.next_draw_ms);
-    const deadline = if (context.animations.isRunning()) @min(draw_ms, self.next_tick_ms) else draw_ms;
+    const deadline = if (context.needsTick()) @min(draw_ms, self.next_tick_ms) else draw_ms;
     return if (deadline == std.math.maxInt(i64)) null else deadline;
 }
 
@@ -43,16 +43,14 @@ pub fn render(
 
     // Reuse the timestamp to avoid advancing the animation twice.
     while (true) {
-        if (ui.layout_dirty) try ui.rebuild(context, screen, view);
+        if (ui.layout_dirty) try ui.rebuild(context, screen, view, now_ms);
         if (screen.isEmpty()) return false;
 
-        if (allow_updates and now_ms >= self.next_tick_ms and context.animations.isRunning()) {
+        if (allow_updates and now_ms >= self.next_tick_ms and context.needsTick()) {
             self.next_tick_ms = now_ms + self.tick_ms;
             // Draw the final frame even if the animation stops.
             ui.refreshAt(.draw, 0);
-            if (!try context.animations.update(context, anim, ui.scene(), now_ms)) {
-                ui.requestRedraw();
-            }
+            try update(context, anim, now_ms);
             if (ui.layout_dirty) continue;
         }
 
@@ -65,6 +63,17 @@ pub fn render(
         self.next_draw_ms = now_ms + self.draw_ms;
         return true;
     }
+}
+
+fn update(context: *lua.Context, anim: *Animation, now_ms: i64) !void {
+    const animations = &context.animations;
+    const ui = &context.ui;
+    if (animations.isRunning() and
+        !try animations.update(context, anim, ui.scene(), now_ms))
+    {
+        ui.requestRedraw();
+    }
+    if (ui.needsTick()) ui.update(anim.win, now_ms);
 }
 
 fn draw(context: *lua.Context, anim: *Animation, view: Ui.View) !bool {

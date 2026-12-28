@@ -241,6 +241,30 @@ System readings such as ``tily.system.date()`` request periodic refreshes
 automatically. Reading the time in ``draw`` refreshes the contents. Reading
 it in ``layout`` also recalculates the layout.
 
+Use ``update(screen, elapsed_ms)`` to animate a component. Tily calls it on
+every tick while the component is visible. ``elapsed_ms`` is the time in
+milliseconds since the interface became active.
+
+To move a marker across the top of the screen:
+
+.. code-block:: lua
+
+   local x = 0
+
+   tily.ui.add({
+       layout = function(screen)
+           return {
+               bounds = { x = 0, y = 0, width = screen.width, height = 1 },
+           }
+       end,
+       update = function(screen, elapsed_ms)
+           x = math.floor(elapsed_ms / 50) % screen.width
+       end,
+       draw = function(canvas)
+           canvas:text(x, 0, "*")
+       end,
+   })
+
 .. lua:autoclass:: tily.ui.Component
    :members:
    :undoc-members:
@@ -278,7 +302,9 @@ If no custom interface is defined, Tily uses the built-in layout.
    tily.keymap.set("F6", function() tily.ui.set(nil) end)
 
 If a required login field is missing, Tily falls back to the built-in layout.
-You cannot call ``tily.ui.set()`` or ``tily.ui.add()`` during layout or drawing.
+
+You cannot call ``tily.ui.set()`` or ``tily.ui.add()`` from a component's
+``layout``, ``update`` or drawing callbacks.
 
 .. lua:autofunction:: tily.ui.focus
 
