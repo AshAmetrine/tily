@@ -35,10 +35,12 @@ pub const InfoLineOptions = struct {
     initial_message: ?[]const u8 = null,
 };
 
+pub const UsernameMode = enum { input, picker };
+
 pub const UsernameOptions = struct {
     mode: Mode = .picker,
 
-    pub const Mode = enum { input, picker };
+    pub const Mode = UsernameMode;
 };
 
 pub const PromptOptions = struct {

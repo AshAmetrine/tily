@@ -157,10 +157,9 @@ pub fn handle(self: *Login, order: *const Fields.FieldList, key: Key) !bool {
         },
         else => {},
     }
-    const focus = self.fields.focus;
-    const had_input = self.fields.hasResponse();
+    const before = self.fields.inputState();
     const text = try self.fields.handle(order, key) orelse
-        return self.fields.focus != focus or self.fields.hasResponse() != had_input;
+        return self.fields.inputChanged(before);
     try self.submit(text);
     return true;
 }

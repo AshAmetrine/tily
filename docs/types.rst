@@ -16,6 +16,12 @@ Referenced types
    :members:
    :undoc-members:
 
+.. lua:autoclass:: Username
+   :members:
+   :undoc-members:
+
+.. lua:autoalias:: UsernameMode
+
 .. lua:autoclass:: Prompt
    :members:
    :undoc-members:

@@ -228,8 +228,30 @@ pub fn clearPrompt(self: *Fields) void {
     if (self.focus == .prompt) self.setFocus(null);
 }
 
-pub fn hasResponse(self: *const Fields) bool {
-    return self.response.input.items.len != 0;
+pub const Username = struct {
+    mode: Config.UsernameMode,
+    has_input: bool,
+};
+
+pub const InputState = struct {
+    focus: ?Field,
+    username: Username,
+    has_response: bool,
+};
+
+pub fn inputState(self: *const Fields) InputState {
+    return .{
+        .focus = self.focus,
+        .username = if (self.userChoice()) |choice|
+            .{ .mode = .picker, .has_input = choice == .account }
+        else
+            .{ .mode = .input, .has_input = self.username.input.items.len != 0 },
+        .has_response = self.response.input.items.len != 0,
+    };
+}
+
+pub fn inputChanged(self: *const Fields, before: InputState) bool {
+    return !std.meta.eql(before, self.inputState());
 }
 
 pub fn clearResponse(self: *Fields) void {

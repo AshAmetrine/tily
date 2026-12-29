@@ -35,9 +35,9 @@ fn action(
         fn call(_: *zlua.Lua, greeter: *Greeter) i32 {
             const fields = greeter.lua.focusedFields() orelse return 0;
             const input = fields.focusedInput() orelse return 0;
-            const had_input = fields.hasResponse();
+            const before = fields.inputState();
             method(input);
-            if (fields.hasResponse() != had_input) greeter.ui.invalidate(.layout);
+            if (fields.inputChanged(before)) greeter.ui.invalidate(.layout);
             return 0;
         }
     };

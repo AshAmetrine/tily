@@ -2,6 +2,7 @@ const std = @import("std");
 const time = @import("../time.zig");
 const Layer = @import("../Layer.zig");
 const zlua = @import("zlua");
+const Config = @import("../Config.zig");
 const Phase = @import("../Lua.zig").Phase;
 const Ui = @import("../Ui.zig");
 const Fields = @import("../Login.zig").Fields;
@@ -78,6 +79,8 @@ pub const scope: Scope = .{
     },
     .data_types = &.{
         .{ .type = LoginState },
+        .{ .type = Config.UsernameMode },
+        .{ .type = Fields.Username },
         .{
             .type = Prompt,
             .doc = "``echo`` indicates whether PAM expects a visible response. " ++
@@ -500,13 +503,11 @@ fn navigation(comptime direction: Fields.Direction) Scope.Export {
             ) catch |err|
                 lua.raiseErrorStr("tily.ui.navigation." ++ name ++ ": %s", .{@errorName(err).ptr});
             const mode = greeter.keymaps.loginMode(inputs);
-            const focus_before = inputs.focus;
+            const before = inputs.inputState();
             greeter.ui.focusVisibleField(inputs);
             inputs.navigate(&greeter.ui.layout.fields, direction);
-            if (inputs.focus != focus_before) {
-                inputs.selectKeymap(mode);
-                greeter.ui.invalidate(.layout);
-            }
+            if (inputs.focus != before.focus) inputs.selectKeymap(mode);
+            if (inputs.inputChanged(before)) greeter.ui.invalidate(.layout);
             return 0;
         }
     };
@@ -595,18 +596,21 @@ const Prompt = struct {
 
 const LoginState = struct {
     focus: ?Fields.Field,
+    username: Fields.Username,
     prompt: ?Prompt,
     autologin: ?Ui.View.Autologin,
 };
 
 fn pushLoginState(lua: *Lua, view: canvas.View) void {
     const inputs = view.fields;
+    const state = inputs.inputState();
     stack.pushValue(lua, LoginState{
-        .focus = inputs.focus,
+        .focus = state.focus,
+        .username = state.username,
         .prompt = if (inputs.prompt) |question| .{
             .label = question.label(),
             .echo = question.echo,
-            .has_input = inputs.hasResponse(),
+            .has_input = state.has_response,
         } else null,
         .autologin = view.autologin,
     });
