@@ -53,7 +53,6 @@ Register a DOOM-style fire animation.
 
    require("tily.extras.doom").setup({
        height = 2 / 3,
-       palette = "shaded",
    })
 
    tily.animation.select("doom")
@@ -64,7 +63,7 @@ Register a DOOM-style fire animation.
 
 ``palette``
     Colour palette used by the fire. Accepts ``"shaded"`` or ``"rgb"``.
-    Defaults to ``"shaded"``.
+    Defaults to ``"shaded"`` in 8-colour mode and ``"rgb"`` otherwise.
 
 tily.extras.vi
 --------------

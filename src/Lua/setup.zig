@@ -13,23 +13,38 @@ pub const types: []const Scope.Type = &.{
     .{ .name = "Config", .definition = .{ .zig = Config } },
     .{ .name = "Session", .definition = .{ .zig = Config.Session } },
     .{
-        .name = "ModeColor",
+        .name = "ColorMode",
         .definition = .{ .alias = "\"8\"|\"256\"|\"truecolor\"|tily.TruecolorOptions" },
-        .alias_type = Config.ModeColor,
+        .alias_type = Config.ColorMode,
     },
     .{ .name = "TruecolorOptions", .definition = .{ .fields = &.{
         .{ .name = "truecolor", .signature = "table<integer, string>" },
     } } },
 };
 
-pub const binding: Scope.Export = .{
-    .name = "setup",
-    .callback = .withGreeter(apply),
-    .signature = .{ .function = .{
-        .params = &.{.{ .name = "config", .type = "tily.Config" }},
-    } },
-    .doc = "Configures Tily. Omitted fields use their default values.",
+pub const exports: []const Scope.Export = &.{
+    .{
+        .name = "setup",
+        .callback = .withGreeter(apply),
+        .signature = .{ .function = .{
+            .params = &.{.{ .name = "config", .type = "tily.Config" }},
+        } },
+        .doc = "Configures Tily. Omitted fields use their default values.",
+    },
+    .{
+        .name = "color_mode",
+        .callback = .withGreeter(colorMode),
+        .signature = .{ .function = .{
+            .returns = &.{"\"8\"|\"256\"|\"truecolor\""},
+        } },
+        .doc = "Returns the configured colour mode.",
+    },
 };
+
+fn colorMode(lua: *Lua, greeter: *Greeter) i32 {
+    _ = lua.pushString(@tagName(greeter.terminal_color.mode));
+    return 1;
+}
 
 fn apply(lua: *Lua, greeter: *Greeter) i32 {
     const startup = greeter.lua.requireStartup(lua, "tily.setup");
@@ -37,6 +52,8 @@ fn apply(lua: *Lua, greeter: *Greeter) i32 {
     validateRate(lua, "tick_rate", config.animation.tick_rate);
     if (config.animation.max_fps) |fps| validateRate(lua, "max_fps", fps);
     validateSessions(lua, config.sessions);
+    greeter.terminal_color = terminal.Color.init(&config.color_mode) catch
+        lua.raiseErrorStr("tily.setup.color_mode: truecolor requires -Dtruecolor-support=true", .{});
     startup.config = config;
     return 0;
 }
@@ -73,7 +90,7 @@ pub fn readValue(
     default: anytype,
 ) @TypeOf(default) {
     const T = @TypeOf(default);
-    if (T == Config.ModeColor) return readModeColor(lua, index, path);
+    if (T == Config.ColorMode) return readColorMode(lua, index, path);
     if (T == []const u8 or T == [:0]const u8 or T == ?u21) {
         const string = readString(lua, index, path);
         if (std.mem.findScalar(u8, string, 0) != null) {
@@ -151,9 +168,9 @@ fn singleCell(string: []const u8) ?u21 {
     return ch.codepoint;
 }
 
-fn readModeColor(lua: *Lua, index: i32, comptime path: []const u8) Config.ModeColor {
+fn readColorMode(lua: *Lua, index: i32, comptime path: []const u8) Config.ColorMode {
     if (lua.typeOf(index) == .string) {
-        const tag = readEnum(std.meta.Tag(Config.ModeColor), lua, index, path);
+        const tag = readEnum(std.meta.Tag(Config.ColorMode), lua, index, path);
         return switch (tag) {
             .@"8" => .@"8",
             .@"256" => .@"256",

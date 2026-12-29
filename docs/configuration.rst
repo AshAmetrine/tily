@@ -48,7 +48,9 @@ Animations
 Colours
 -------
 
-.. lua:autoalias:: tily.ModeColor
+.. lua:autofunction:: tily.color_mode
+
+.. lua:autoalias:: tily.ColorMode
 
 .. lua:autoclass:: tily.TruecolorOptions
    :members:

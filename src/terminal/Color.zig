@@ -20,31 +20,29 @@ pub const Color = enum(u4) {
 const TerminalColor = @This();
 const default_palette = xtermPalette();
 
-output_mode: tb.OutputMode = .normal,
+mode: std.meta.Tag(Config.ColorMode) = .@"8",
 palette: [256]u24 = default_palette,
 rgb_cache: [256]?struct { rgb: u24, index: u8 } = @splat(null),
 
-pub fn init(mode: *const Config.ModeColor) error{UnsupportedColorMode}!TerminalColor {
-    var self: TerminalColor = .{};
-    switch (mode.*) {
-        .@"8" => {},
-        .@"256" => self.output_mode = .m256,
-        .truecolor => |*overrides| {
-            if (comptime !build_options.truecolor_support) return error.UnsupportedColorMode;
-
-            self.output_mode = .truecolor;
-            if (overrides.*) |*colors| {
-                for (colors, &self.palette) |override, *color| {
-                    if (override) |rgb| color.* = rgb;
-                }
+pub fn init(mode: *const Config.ColorMode) error{UnsupportedColorMode}!TerminalColor {
+    var self: TerminalColor = .{ .mode = mode.* };
+    if (mode.* == .truecolor) {
+        if (comptime !build_options.truecolor_support) return error.UnsupportedColorMode;
+        if (mode.truecolor) |*colors| {
+            for (colors, &self.palette) |override, *color| {
+                if (override) |rgb| color.* = rgb;
             }
-        },
+        }
     }
     return self;
 }
 
 pub fn apply(self: *const TerminalColor) !void {
-    return tb.OutputMode.set(self.output_mode);
+    return tb.OutputMode.set(switch (self.mode) {
+        .@"8" => .normal,
+        .@"256" => .m256,
+        .truecolor => if (build_options.truecolor_support) .truecolor else unreachable,
+    });
 }
 
 pub fn namedColor(
@@ -76,12 +74,12 @@ pub fn parseRgb(hex: []const u8) error{InvalidRgb}!u24 {
 
 pub fn rgbColor(self: *TerminalColor, rgb: u24) AttributeSet {
     if (comptime build_options.truecolor_support) {
-        if (self.output_mode == .truecolor) return .init(.{ .rgb = rgb }, .{});
+        if (self.mode == .truecolor) return .init(.{ .rgb = rgb }, .{});
     }
 
     const hash: u8 = @truncate(rgb ^ (rgb >> 8) ^ (rgb >> 16));
     const slot = &self.rgb_cache[hash];
-    const indexed = self.output_mode == .m256;
+    const indexed = self.mode == .@"256";
     if (slot.* == null or slot.*.?.rgb != rgb) {
         const colors: []const u24 = if (indexed) &default_palette else default_palette[0..8];
         slot.* = .{ .rgb = rgb, .index = nearestIndex(rgb, colors) };
@@ -113,9 +111,9 @@ fn rgbChannels(rgb: u24) @Vector(3, i32) {
 }
 
 fn paletteColor(self: *const TerminalColor, index: u8) ?AttributeSet.Color {
-    if (self.output_mode == .m256) return .{ .indexed = index };
+    if (self.mode == .@"256") return .{ .indexed = index };
     if (comptime build_options.truecolor_support) {
-        if (self.output_mode == .truecolor) return .{ .rgb = self.palette[index] };
+        if (self.mode == .truecolor) return .{ .rgb = self.palette[index] };
     }
     return null;
 }

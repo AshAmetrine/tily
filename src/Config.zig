@@ -7,7 +7,7 @@ prompt: PromptOptions = .{},
 show_shell: bool = true,
 sessions: []const Session = &.{},
 animation: AnimationOptions = .{},
-mode_color: ModeColor = .@"8",
+color_mode: ColorMode = .@"8",
 
 /// A language code such as "ja", or an installed OS locale such as "ja_JP.UTF-8".
 /// A short code selects Tily's translations and uses a matching OS locale for PAM if available.
@@ -16,7 +16,7 @@ language: ?[:0]const u8 = null,
 
 pub const ColorMap = [256]?u24;
 
-pub const ModeColor = union(enum) {
+pub const ColorMode = union(enum) {
     @"8": void,
     @"256": void,
     truecolor: ?ColorMap,

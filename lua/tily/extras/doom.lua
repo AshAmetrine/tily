@@ -15,19 +15,10 @@ local rgb_colors = {
     "#ffc236", "#ffce5e", "#ffda86", "#ffe7af", "#fff3d7", "#ffffff",
 }
 
----@param opts? { height?: number, palette?: "shaded"|"rgb" }
-function M.setup(opts)
-    opts = opts or {}
-    local height_fraction = opts.height
-    if height_fraction == nil then height_fraction = 2 / 3 end
-    assert(
-        type(height_fraction) == "number" and height_fraction > 0 and height_fraction <= 1,
-        "height must be a number greater than 0 and at most 1"
-    )
-
-    ---@type string?
-    local mode = opts.palette
-    assert(mode == nil or mode == "shaded" or mode == "rgb", "palette must be 'shaded' or 'rgb'")
+local function makePalette(mode)
+    if mode == nil then
+        mode = tily.color_mode() == "8" and "shaded" or "rgb"
+    end
 
     local palette = {}
     if mode == "rgb" then
@@ -47,7 +38,24 @@ function M.setup(opts)
         end
     end
 
-    local max_heat = #palette
+    return palette
+end
+
+---@param opts? { height?: number, palette?: "shaded"|"rgb" }
+function M.setup(opts)
+    opts = opts or {}
+    local height_fraction = opts.height
+    if height_fraction == nil then height_fraction = 2 / 3 end
+    assert(
+        type(height_fraction) == "number" and height_fraction > 0 and height_fraction <= 1,
+        "height must be a number greater than 0 and at most 1"
+    )
+
+    ---@type string?
+    local mode = opts.palette
+    assert(mode == nil or mode == "shaded" or mode == "rgb", "palette must be 'shaded' or 'rgb'")
+
+    local palette
     local width, height = 0, 0
     local heat, cooling, chunks = {}, {}, {}
     ---@type string?
@@ -57,12 +65,14 @@ function M.setup(opts)
         if screen.width == 0 or screen.height == 0 then
             return false
         end
+        if not palette then palette = makePalette(mode) end
         local fire_height = math.ceil(screen.height * height_fraction)
         if width == screen.width and height == fire_height then
             return true
         end
 
         width, height = screen.width, fire_height
+        local max_heat = #palette
         local source = width * (height - 1)
         heat, cooling, chunks = {}, {}, {}
         for i = 1, source do heat[i] = 0 end

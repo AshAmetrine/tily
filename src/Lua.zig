@@ -117,7 +117,7 @@ pub fn requireDraw(
 pub const root: Scope.Named = .{
     .name = "tily",
     .scope = .{
-        .exports = &.{setup.binding},
+        .exports = setup.exports,
         .types = setup.types,
         .scopes = Scope.named(.{
             .log = lua_log.scope,

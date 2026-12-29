@@ -169,10 +169,6 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
     const prefix = std.Io.Dir.path.dirname(bin_buffer[0..bin_len]) orelse
         return error.InvalidInstallPath;
     const config = try greeter.loadConfig(arena, prefix, res.args.config, validate);
-    greeter.terminal_color = terminal.Color.init(&config.mode_color) catch |err| {
-        std.log.err("tily.setup.mode_color: truecolor requires -Dtruecolor-support=true", .{});
-        return err;
-    };
     if (validate) return;
     const pam_locale = try locale.init(init, prefix, config.language);
 
