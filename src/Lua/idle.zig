@@ -43,17 +43,17 @@ pub const State = struct {
         self.last_activity_ms = now_ms;
     }
 
-    pub fn nextDeadline(self: *const State) ?i64 {
+    pub fn pollAt(self: *const State) ?i64 {
         if (self.fired == self.timeouts.items.len) return null;
         return self.last_activity_ms + self.timeouts.items[self.fired].delay_ms;
     }
 
     pub fn isDue(self: *const State, now_ms: i64) bool {
-        const deadline = self.nextDeadline() orelse return false;
+        const deadline = self.pollAt() orelse return false;
         return now_ms >= deadline;
     }
 
-    pub fn dispatch(greeter: *Greeter, animation: *Animation, now_ms: i64) void {
+    pub fn poll(greeter: *Greeter, animation: *Animation, now_ms: i64) void {
         const state = &greeter.idle;
         while (state.isDue(now_ms)) {
             const entry = state.timeouts.items[state.fired];
@@ -79,7 +79,7 @@ pub const State = struct {
     }
 
     fn call(greeter: *Greeter, animation: *Animation, callback: i32) void {
-        greeter.ui.requestRedraw();
+        greeter.ui.invalidate(.draw);
         greeter.lua.pushRef(callback);
         if (!greeter.lua.callEvent(.{ .animation = animation }, "idle")) {
             greeter.callbackFailed();

@@ -1,4 +1,5 @@
 const std = @import("std");
+const time = @import("../time.zig");
 const Layer = @import("../Layer.zig");
 const zlua = @import("zlua");
 const Phase = @import("../Lua.zig").Phase;
@@ -388,7 +389,7 @@ fn refreshLayout(lua: *Lua, greeter: *Greeter) i32 {
     if (greeter.lua.phase == .layout or greeter.lua.phase == .draw)
         lua.raiseErrorStr("tily.ui.refresh_layout is unavailable during layout or drawing", .{});
     // Defer layout changes until the next frame.
-    greeter.ui.refreshAt(.layout, 0);
+    greeter.ui.refreshAt(.layout, time.nowMs(greeter.io));
     return 0;
 }
 
@@ -417,7 +418,7 @@ fn navigation(comptime direction: Fields.Direction) Scope.Export {
             inputs.navigate(&greeter.ui.layout.fields, direction);
             if (inputs.focus != focus_before) {
                 inputs.selectKeymap(mode);
-                greeter.ui.requestLayout();
+                greeter.ui.invalidate(.layout);
             }
             return 0;
         }

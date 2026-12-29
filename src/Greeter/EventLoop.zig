@@ -26,18 +26,36 @@ buffered_event: ?tb.Event = null,
 
 pub fn run(self: *EventLoop) !void {
     const greeter = self.greeter;
-    greeter.login = self.login;
+    const login = self.login;
+    greeter.login = login;
     defer greeter.login = null;
 
     while (true) {
-        const update = try self.updateLogin();
-        if (update == .accepted) return;
-        try self.poll();
-        try self.render(update == .notify_failure);
+        const update = try login.update(time.nowMs(login.io));
+        if (update != .unchanged) greeter.ui.invalidate(.layout);
 
-        if (update == .notify_failure) {
+        var notify_failure = false;
+        switch (update) {
+            .unchanged, .changed => {},
+            .cancelled => login.fields.selectKeymap(greeter.keymaps.navigation),
+            .auth_failed => notify_failure = greeter.hooks.reject(),
+            .authenticated => {
+                if (!Hooks.authenticate(greeter, self.anim)) try login.startSession();
+            },
+            .accepted => |selection| {
+                if (selection) |ids| self.saveLoginState(ids.user, ids.session);
+                return;
+            },
+        }
+
+        try self.pollSessionHook();
+        if (!greeter.allowsAnimationFocus()) greeter.setAnimationFocus(null);
+        try self.poll();
+        try self.render(notify_failure);
+
+        if (notify_failure) {
             try Hooks.notifyFailure(greeter, self.anim);
-            greeter.ui.requestRedraw();
+            greeter.ui.invalidate(.draw);
             continue;
         }
         if (greeter.hooks.hasAction()) continue;
@@ -48,46 +66,32 @@ pub fn run(self: *EventLoop) !void {
     }
 }
 
-fn updateLogin(self: *EventLoop) !enum { pending, notify_failure, accepted } {
-    const greeter = self.greeter;
+fn saveLoginState(self: *EventLoop, user: []const u8, session: []const u8) void {
+    const dir = self.state_dir orelse return;
     const login = self.login;
-    const update = try login.update(time.nowMs(login.io));
-    if (update != .unchanged) greeter.ui.requestLayout();
-    var notify_failure = false;
-    switch (update) {
-        .cancelled => login.fields.selectKeymap(greeter.keymaps.navigation),
-        .auth_failed => notify_failure = greeter.hooks.reject(),
-        .authenticated => {
-            if (!Hooks.authenticate(greeter, self.anim)) try login.startSession();
-        },
-        .accepted => |selection| {
-            const ids = selection orelse return .accepted;
-            const dir = self.state_dir orelse return .accepted;
-            LoginState.save(dir, login.io, login.allocator, ids.user, ids.session) catch |err| {
-                std.log.warn("Unable to save login state ({t})", .{err});
-            };
-            return .accepted;
-        },
-        .unchanged, .changed => {},
-    }
+    LoginState.save(dir, login.io, login.allocator, user, session) catch |err| {
+        std.log.warn("Unable to save login state ({t})", .{err});
+    };
+}
+
+fn pollSessionHook(self: *EventLoop) !void {
+    const login = self.login;
     const awaiting = login.state == .awaiting_session;
-    if (try Hooks.poll(greeter, self.anim, awaiting)) |action| {
-        switch (action) {
-            .start => try login.startSession(),
-            .cancel => try login.cancel(),
-        }
-        greeter.ui.requestLayout();
+    const action = try Hooks.poll(self.greeter, self.anim, awaiting) orelse return;
+    switch (action) {
+        .start => try login.startSession(),
+        .cancel => try login.cancel(),
     }
-    if (!greeter.allowsAnimationFocus()) greeter.setAnimationFocus(null);
-    return if (notify_failure) .notify_failure else .pending;
+    self.greeter.ui.invalidate(.layout);
 }
 
 fn poll(self: *EventLoop) !void {
     const greeter = self.greeter;
-    greeter.timers.dispatch(greeter, self.anim);
+    greeter.timers.poll(greeter, self.anim);
     const now_ms = time.nowMs(greeter.io);
-    const idle_due = self.vt_active and greeter.idle.isDue(now_ms);
-    if (now_ms < self.next_poll_ms and !idle_due) return;
+    if (now_ms < self.next_poll_ms) {
+        if (!self.vt_active or !greeter.idle.isDue(now_ms)) return;
+    }
 
     greeter.commands.poll() catch |err| {
         std.log.err("Lost ownership of a command child: {t}", .{err});
@@ -99,11 +103,11 @@ fn poll(self: *EventLoop) !void {
         if (!was_active and self.vt_active) {
             Idle.reset(greeter, self.anim, now_ms);
             try tb.invalidate();
-            greeter.ui.requestLayout();
+            greeter.ui.invalidate(.layout);
         }
     }
     self.next_poll_ms = now_ms + 100;
-    if (idle_due and self.vt_active) Idle.dispatch(greeter, self.anim, now_ms);
+    if (self.vt_active) Idle.poll(greeter, self.anim, now_ms);
 }
 
 fn render(self: *EventLoop, failure_pending: bool) !void {
@@ -141,17 +145,18 @@ fn wait(self: *EventLoop) !?tb.Event {
 
 fn waitTimeout(self: *const EventLoop) u31 {
     const greeter = self.greeter;
+    const now_ms = time.nowMs(greeter.io);
     var deadline = self.next_poll_ms;
     if (self.vt_active) {
         if (!self.anim.win.isEmpty()) {
-            if (self.renderer.nextDeadline(&greeter.ui, greeter.needsTick())) |ms| {
+            if (self.renderer.pollAt(&greeter.ui, greeter.needsTick(), now_ms)) |ms| {
                 deadline = @min(deadline, ms);
             }
         }
-        if (greeter.idle.nextDeadline()) |idle_ms| deadline = @min(deadline, idle_ms);
+        if (greeter.idle.pollAt()) |idle_ms| deadline = @min(deadline, idle_ms);
     }
-    if (greeter.timers.nextDeadline()) |timer_ms| deadline = @min(deadline, timer_ms);
-    return @intCast(@max(deadline - time.nowMs(greeter.io), 0));
+    if (greeter.timers.pollAt()) |timer_ms| deadline = @min(deadline, timer_ms);
+    return @intCast(@max(deadline - now_ms, 0));
 }
 
 fn handleEvent(self: *EventLoop, event: tb.Event) !void {
@@ -161,7 +166,7 @@ fn handleEvent(self: *EventLoop, event: tb.Event) !void {
         .key => |key| key,
         .resize => |r| {
             try self.anim.resize(.{ .x = 0, .y = 0, .width = r.w, .height = r.h });
-            ui.requestLayout();
+            ui.invalidate(.layout);
             return;
         },
         else => return,
@@ -171,7 +176,7 @@ fn handleEvent(self: *EventLoop, event: tb.Event) !void {
     Idle.onKey(greeter, self.anim);
     const login = self.login;
     if (try login.cancelAutologinOnKey()) {
-        ui.requestLayout();
+        ui.invalidate(.layout);
         return;
     }
     if (was_hidden and !ui.hidden) return;
@@ -182,8 +187,8 @@ fn handleEvent(self: *EventLoop, event: tb.Event) !void {
         .handled => {},
         .login => {
             ui.focusVisibleField(login.fields);
-            if (try login.handle(&ui.layout.fields, key)) ui.requestLayout();
+            if (try login.handle(&ui.layout.fields, key)) ui.invalidate(.layout);
         },
     }
-    ui.requestRedraw();
+    ui.invalidate(.draw);
 }

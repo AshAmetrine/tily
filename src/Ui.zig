@@ -43,11 +43,10 @@ active: Interface = .default,
 default: ?[]Component = null,
 layout: Layout = .{},
 hidden: bool = false,
-layout_dirty: bool = true,
-redraw_dirty: bool = false,
+dirty: ?Refresh = .layout,
 refresh: struct {
-    layout: i64 = std.math.maxInt(i64),
-    draw: i64 = std.math.maxInt(i64),
+    layout: ?i64 = null,
+    draw: ?i64 = null,
 } = .{},
 started_ms: ?i64 = null,
 pending_focus: ?Fields.Field = null,
@@ -57,45 +56,27 @@ pub fn setHidden(self: *Ui, hidden: bool, during_layout: bool) void {
     self.hidden = hidden;
     if (hidden) self.refresh = .{};
     if (during_layout) return;
-    if (hidden) self.requestRedraw() else self.requestLayout();
+    self.invalidate(if (hidden) .draw else .layout);
 }
 
 pub const Refresh = enum { layout, draw };
+
+pub fn invalidate(self: *Ui, phase: Refresh) void {
+    if (self.dirty != .layout) self.dirty = phase;
+}
 
 pub fn refreshAt(self: *Ui, phase: Refresh, deadline_ms: i64) void {
     const deadline = switch (phase) {
         .layout => &self.refresh.layout,
         .draw => &self.refresh.draw,
     };
-    deadline.* = @min(deadline.*, deadline_ms);
+    deadline.* = time.earliest(deadline.*, deadline_ms);
 }
 
-pub fn requestLayout(self: *Ui) void {
-    self.layout_dirty = true;
-}
-
-pub fn requestRedraw(self: *Ui) void {
-    self.redraw_dirty = true;
-}
-
-pub fn drawDeadline(self: *const Ui, next_frame_ms: i64) i64 {
-    if (self.layout_dirty or self.redraw_dirty) return 0;
-    return @max(next_frame_ms, @min(self.refresh.layout, self.refresh.draw));
-}
-
-fn layoutDue(self: *const Ui, now_ms: i64) bool {
-    return self.layout_dirty or now_ms >= self.refresh.layout;
-}
-
-/// A scheduled layout refresh must run before drawing the frame.
-pub fn beginDraw(self: *Ui, now_ms: i64) bool {
-    if (self.layoutDue(now_ms)) {
-        self.requestLayout();
-        return false;
-    }
-    self.redraw_dirty = false;
-    self.refresh.draw = std.math.maxInt(i64);
-    return true;
+pub fn layoutDue(self: *const Ui, now_ms: i64) bool {
+    if (self.dirty == .layout) return true;
+    const layout_ms = self.refresh.layout orelse return false;
+    return now_ms >= layout_ms;
 }
 
 fn components(self: *const Ui) []const Component {
@@ -132,7 +113,7 @@ pub fn append(self: *Ui, item: Component) !void {
     items[previous.len] = item;
     // Appending keeps the running components' clock.
     self.active = .{ .owned = items };
-    self.requestLayout();
+    self.invalidate(.layout);
 }
 
 pub fn setDefaultFromStartup(self: *Ui) void {
@@ -179,7 +160,7 @@ fn replace(self: *Ui, interface: Interface) void {
     self.active = interface;
     if (old_items.ptr != self.components().ptr) self.started_ms = null;
     if (previous == .owned) self.freeComponents(previous.owned);
-    self.requestLayout();
+    self.invalidate(.layout);
 }
 
 fn freeComponents(self: *Ui, items: []Component) void {
@@ -215,7 +196,7 @@ pub fn focusVisibleField(self: *Ui, inputs: *Fields) void {
     const order = &self.layout.fields;
     if (order.len == 0 or order.contains(current)) return;
     inputs.setFocus(order.items()[order.len - 1]);
-    self.requestLayout();
+    self.invalidate(.layout);
 }
 
 pub fn requestFocus(self: *Ui, id: Fields.Field, login: ?*const Login, keymaps: *Keymaps) void {
@@ -223,7 +204,7 @@ pub fn requestFocus(self: *Ui, id: Fields.Field, login: ?*const Login, keymaps: 
     const active = login orelse return;
     const fields = active.inputFields() orelse return;
     if (self.layoutDue(time.nowMs(active.io))) return;
-    if (self.resolveFocus(keymaps, fields)) self.requestLayout();
+    if (self.resolveFocus(keymaps, fields)) self.invalidate(.layout);
 }
 
 fn resolveFocus(self: *Ui, keymaps: *Keymaps, inputs: *Fields) bool {
@@ -265,7 +246,6 @@ pub fn rebuild(
     view: View,
     now_ms: i64,
 ) !void {
-    self.redraw_dirty = true;
     const was_fallback = self.layout.fallback;
     const frame: canvas.LayoutFrame = .{
         .screen = screen,
@@ -276,11 +256,11 @@ pub fn rebuild(
     for (0..2) |_| {
         // Fall back to the built-in UI if layout fails.
         while (true) {
-            self.layout_dirty = false;
+            self.dirty = .draw;
             self.refresh = .{};
             if (self.started_ms == null) self.started_ms = now_ms;
             try self.resolveAll(frame, self.components());
-            if (!self.layout_dirty) break;
+            if (self.dirty != .layout) break;
         }
         if (view.autologin != null) return;
         if (view.required) |id| {
@@ -330,7 +310,7 @@ pub fn scene(self: *const Ui) Animation.Scene {
 }
 
 pub fn needsTick(self: *const Ui) bool {
-    return !self.hidden and !self.layout_dirty and self.layout.animated;
+    return !self.hidden and self.dirty != .layout and self.layout.animated;
 }
 
 pub fn update(self: *Ui, screen: Rect, now_ms: i64) void {

@@ -142,7 +142,7 @@ pub fn setAnimationFocus(self: *Greeter, focus: ?Lua.animation.Focus) void {
     }
     self.animations.keyboard_focus = focus;
     self.keymaps.resetPrefix();
-    self.ui.requestRedraw();
+    self.ui.invalidate(.draw);
 }
 
 pub fn activeKeymapIndex(self: *const Greeter) ?usize {

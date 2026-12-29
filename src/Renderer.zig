@@ -1,4 +1,5 @@
 const std = @import("std");
+const time = @import("time.zig");
 const Config = @import("Config.zig");
 const tb = @import("termbox2");
 const Animation = @import("Animation.zig");
@@ -22,10 +23,15 @@ pub fn init(options: Config.AnimationOptions, now: i64) Renderer {
     };
 }
 
-pub fn nextDeadline(self: *const Renderer, ui: *const Ui, ticking: bool) ?i64 {
-    const draw_ms = ui.drawDeadline(self.next_draw_ms);
-    const deadline = if (ticking) @min(draw_ms, self.next_tick_ms) else draw_ms;
-    return if (deadline == std.math.maxInt(i64)) null else deadline;
+fn nextDraw(self: *const Renderer, ui: *const Ui, now_ms: i64) ?i64 {
+    if (ui.dirty != null) return now_ms;
+    const refresh_ms = time.earliest(ui.refresh.layout, ui.refresh.draw) orelse return null;
+    return @max(self.next_draw_ms, refresh_ms);
+}
+
+pub fn pollAt(self: *const Renderer, ui: *const Ui, ticking: bool, now_ms: i64) ?i64 {
+    const draw_ms = self.nextDraw(ui, now_ms);
+    return if (ticking) time.earliest(draw_ms, self.next_tick_ms) else draw_ms;
 }
 
 /// Returns true if a new frame is ready to present.
@@ -43,24 +49,30 @@ pub fn render(
 
     // Reuse the timestamp to avoid advancing the animation twice.
     while (true) {
-        if (ui.layout_dirty) try ui.rebuild(&greeter.keymaps, screen, view, now_ms);
+        if (ui.dirty == .layout) try ui.rebuild(&greeter.keymaps, screen, view, now_ms);
         if (screen.isEmpty()) return false;
 
         if (allow_updates and now_ms >= self.next_tick_ms and greeter.needsTick()) {
             self.next_tick_ms = now_ms + self.tick_ms;
             // Draw the final frame even if the animation stops.
-            ui.refreshAt(.draw, 0);
+            ui.refreshAt(.draw, now_ms);
             try update(greeter, anim, now_ms);
-            if (ui.layout_dirty) continue;
+            if (ui.dirty == .layout) continue;
         }
 
-        if (now_ms < ui.drawDeadline(self.next_draw_ms)) return false;
-        if (!ui.beginDraw(now_ms)) continue;
+        const frame_ms = time.nowMs(greeter.io);
+        const draw_ms = self.nextDraw(ui, frame_ms) orelse return false;
+        if (frame_ms < draw_ms) return false;
+        if (ui.layoutDue(frame_ms)) try ui.rebuild(&greeter.keymaps, screen, view, now_ms);
+
+        ui.dirty = null;
+        ui.refresh.draw = null;
+
         if (!try draw(greeter, anim, view)) {
-            ui.requestRedraw();
+            ui.invalidate(.draw);
             continue;
         }
-        self.next_draw_ms = now_ms + self.draw_ms;
+        self.next_draw_ms = frame_ms + self.draw_ms;
         return true;
     }
 }
@@ -71,7 +83,7 @@ fn update(greeter: *Greeter, anim: *Animation, now_ms: i64) !void {
     if (animations.isRunning() and
         !try animations.update(greeter, anim, ui.scene(), now_ms))
     {
-        ui.requestRedraw();
+        ui.invalidate(.draw);
     }
     if (ui.needsTick()) ui.update(anim.win, now_ms);
 }

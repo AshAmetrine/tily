@@ -113,19 +113,19 @@ pub const State = struct {
         return std.sort.min(*Timer, self.timers.items, {}, Timer.earlierThan);
     }
 
-    pub fn nextDeadline(self: State) ?i64 {
+    pub fn pollAt(self: State) ?i64 {
         const timer = self.earliest() orelse return null;
         return timer.deadline_ms;
     }
 
-    pub fn dispatch(self: *State, greeter: *Greeter, animation: *Animation) void {
+    pub fn poll(self: *State, greeter: *Greeter, animation: *Animation) void {
         const lua = greeter.lua.state;
         if (self.timers.items.len == 0) return;
 
         const due_ms = time.nowMs(greeter.io);
         while (self.earliest()) |timer| {
             if (timer.deadline_ms > due_ms) break;
-            greeter.ui.requestRedraw();
+            greeter.ui.invalidate(.draw);
 
             // Keep the timer alive during the callback.
             _ = lua.getIndexRaw(zlua.registry_index, timer.reference.?);

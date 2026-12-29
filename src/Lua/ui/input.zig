@@ -37,7 +37,7 @@ fn action(
             const input = fields.focusedInput() orelse return 0;
             const had_input = fields.hasResponse();
             method(input);
-            if (fields.hasResponse() != had_input) greeter.ui.requestLayout();
+            if (fields.hasResponse() != had_input) greeter.ui.invalidate(.layout);
             return 0;
         }
     };
