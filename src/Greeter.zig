@@ -1,7 +1,6 @@
 const std = @import("std");
 const tb = @import("termbox2");
 const Lua = @import("Lua.zig");
-const time = @import("time.zig");
 const Animation = @import("Animation.zig");
 const Config = @import("Config.zig");
 const Commands = @import("Commands.zig");
@@ -96,16 +95,6 @@ pub fn dispatchKey(
 
 pub fn needsTick(self: *const Greeter) bool {
     return self.animations.isRunning() or self.ui.needsTick();
-}
-
-pub fn requestRefresh(self: *Greeter, interval_ms: i64) void {
-    if (self.ui.hidden) return;
-    const phase: Ui.Refresh = switch (self.lua.phase) {
-        .layout => .layout,
-        .draw => |frame| if (frame.view != null) .draw else return,
-        else => return,
-    };
-    self.ui.refreshAt(phase, time.nowMs(self.io) + interval_ms);
 }
 
 pub fn inputRoute(self: *const Greeter) Lua.keymap.State.Route {

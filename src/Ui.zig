@@ -19,6 +19,7 @@ pub const LoginBox = @import("Ui/LoginBox.zig");
 pub const Component = struct {
     kind: union(enum) { login_box, key_hints, script: Lua.ui.Component },
     layer: u8 = Layer.foreground,
+    refresh_interval_ms: ?u32 = null,
 };
 
 const defaults = [_]Component{ .{ .kind = .login_box }, .{ .kind = .key_hints } };

@@ -26,8 +26,6 @@ pub const Readings = struct {
 };
 
 pub const Cache = struct {
-    pub const interval_ms = std.time.ms_per_s;
-
     arena: std.heap.ArenaAllocator,
     expires_ms: ?i64 = null,
     readings: Readings = .{},
@@ -48,7 +46,7 @@ pub const Cache = struct {
 
         _ = self.arena.reset(.retain_capacity);
         self.readings = read(io, self.arena.allocator());
-        self.expires_ms = now + interval_ms;
+        self.expires_ms = now + std.time.ms_per_s;
         return self.readings;
     }
 };

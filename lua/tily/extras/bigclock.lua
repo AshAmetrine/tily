@@ -103,6 +103,7 @@ function M.setup(opts)
     local fill_glyph = opts.glyph or "█"
 
     tily.ui.add({
+        refresh_interval_ms = 1000,
         layout = function(screen, state)
             local x, y
             if opts.position then

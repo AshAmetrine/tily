@@ -21,6 +21,7 @@ collisions: std.ArrayList(Rect) = .empty,
 layers: Layer.Set = .empty,
 fields: Fields.FieldList = .{},
 animated: bool = false,
+refresh_interval_ms: ?u32 = null,
 fallback: bool = false,
 
 pub fn deinit(self: *Layout, allocator: std.mem.Allocator) void {
@@ -34,6 +35,7 @@ pub fn clear(self: *Layout) void {
     self.layers = .empty;
     self.fields = .{};
     self.animated = false;
+    self.refresh_interval_ms = null;
     self.fallback = false;
 }
 
@@ -46,6 +48,9 @@ pub fn append(
 ) !void {
     try self.entries.append(allocator, entry);
     if (animated) self.animated = true;
+    if (entry.component.refresh_interval_ms) |ms| {
+        self.refresh_interval_ms = @min(self.refresh_interval_ms orelse ms, ms);
+    }
     self.layers.set(Layer.scene);
     self.layers.set(Layer.foreground);
     self.layers.set(entry.component.layer);

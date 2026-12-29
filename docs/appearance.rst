@@ -192,6 +192,7 @@ To display a clock in the bottom-right corner of the screen:
 .. code-block:: lua
 
    tily.ui.add({
+       refresh_interval_ms = 1000,
        layout = function(screen)
            if screen.width < 8 or screen.height < 1 then return end
 
@@ -237,9 +238,8 @@ Call ``tily.ui.refresh_layout()`` when a callback changes a value used by
        end,
    })
 
-System readings such as ``tily.system.date()`` request periodic refreshes
-automatically. Reading the time in ``draw`` refreshes the contents. Reading
-it in ``layout`` also recalculates the layout.
+Set ``refresh_interval_ms`` to redraw the UI periodically while the component
+is visible. The interval is specified in milliseconds.
 
 Use ``update(screen, elapsed_ms)`` to animate a component. Tily calls it on
 every tick while the component is visible. ``elapsed_ms`` is the time in

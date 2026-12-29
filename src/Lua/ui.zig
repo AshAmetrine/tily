@@ -141,6 +141,12 @@ pub const scope: Scope = .{
                 .doc = "Returns the component's layout. Return ``nil`` to hide it.",
             },
             .{
+                .name = "refresh_interval_ms",
+                .signature = "integer",
+                .doc = "Redraw interval in milliseconds while the component is visible.",
+                .optional = true,
+            },
+            .{
                 .name = "update",
                 .signature = "fun(screen: Rect, elapsed_ms: integer)",
                 .doc = "Advances the component on each tick while it is visible. " ++
@@ -292,7 +298,14 @@ fn show(_: *Lua, greeter: *Greeter) i32 {
     return 0;
 }
 
-fn validateComponent(lua: *Lua, index: i32, position: c_int) void {
+fn readRefreshInterval(lua: *Lua, index: i32) ?u32 {
+    const kind = stack.getRawField(lua, index, "refresh_interval_ms");
+    defer lua.pop(1);
+    if (kind == .nil) return null;
+    return stack.readDuration(lua, -1, "refresh_interval_ms");
+}
+
+fn validateComponent(lua: *Lua, index: i32, position: c_int) ?u32 {
     if (lua.typeOf(index) != .table) {
         lua.raiseErrorStr("UI component %d must be a table", .{position});
     }
@@ -308,6 +321,7 @@ fn validateComponent(lua: *Lua, index: i32, position: c_int) void {
             }),
         }
     }
+    return readRefreshInterval(lua, index);
 }
 
 fn requireMutable(lua: *Lua, phase: Phase, comptime name: []const u8) void {
@@ -322,7 +336,7 @@ fn requireMutable(lua: *Lua, phase: Phase, comptime name: []const u8) void {
 
 fn add(lua: *Lua, greeter: *Greeter) i32 {
     requireMutable(lua, greeter.lua.phase, "tily.ui.add");
-    validateComponent(lua, 1, 1);
+    const interval = validateComponent(lua, 1, 1);
     const layer = switch (lua.typeOf(2)) {
         .none, .nil => Layer.foreground,
         .table => blk: {
@@ -342,6 +356,7 @@ fn add(lua: *Lua, greeter: *Greeter) i32 {
     greeter.ui.append(.{
         .kind = .{ .script = item },
         .layer = layer,
+        .refresh_interval_ms = interval,
     }) catch {
         item.deinit();
         lua.raiseErrorStr("tily.ui.add: out of memory", .{});
@@ -365,7 +380,7 @@ fn set(lua: *Lua, greeter: *Greeter) i32 {
     while (lua.next(1)) : (lua.pop(1)) {
         const index = stack.arrayIndex(u31, lua, -2, count) orelse
             lua.raiseErrorStr(invalid_list, .{});
-        validateComponent(lua, -1, index);
+        _ = validateComponent(lua, -1, index);
         seen += 1;
     }
     if (seen != count) lua.raiseErrorStr(invalid_list, .{});
@@ -374,12 +389,13 @@ fn set(lua: *Lua, greeter: *Greeter) i32 {
         lua.raiseErrorStr("tily.ui.set: out of memory", .{});
     for (components, 1..) |*component, i| {
         _ = lua.getIndexRaw(1, @intCast(i));
+        const interval = readRefreshInterval(lua, -1);
         const item: Component = .{
             .greeter = greeter,
             .ref = lua.ref(zlua.registry_index),
             .number = @intCast(i),
         };
-        component.* = .{ .kind = .{ .script = item } };
+        component.* = .{ .kind = .{ .script = item }, .refresh_interval_ms = interval };
     }
     state.set(components);
     return 0;

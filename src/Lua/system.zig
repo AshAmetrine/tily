@@ -25,7 +25,7 @@ pub const scope: Scope = .{
     .exports = &.{
         .{
             .name = "date",
-            .callback = .withGreeter(date),
+            .callback = .{ .plain = date },
             .signature = .{ .function = .{
                 .params = &.{.{ .name = "format", .type = "string" }},
                 .returns = &.{"string?"},
@@ -59,7 +59,7 @@ pub const scope: Scope = .{
         },
         .{
             .name = "keyboard",
-            .callback = .withGreeter(keyboard),
+            .callback = .{ .plain = keyboard },
             .signature = .{ .function = .{
                 .returns = &.{"Keyboard?"},
             } },
@@ -68,7 +68,7 @@ pub const scope: Scope = .{
     },
 };
 
-fn date(lua: *Lua, greeter: *Greeter) i32 {
+fn date(lua: *Lua) i32 {
     if (lua.typeOf(1) != .string) {
         lua.raiseErrorStr("tily.system.date expects a format string", .{});
     }
@@ -76,7 +76,6 @@ fn date(lua: *Lua, greeter: *Greeter) i32 {
     if (std.mem.findScalar(u8, format, 0) != null) {
         lua.raiseErrorStr("tily.system.date format contains a NUL byte", .{});
     }
-    greeter.requestRefresh(std.time.ms_per_s);
     var buffer: [1024]u8 = undefined;
     pushValue(lua, formatDate(format, &buffer));
     return 1;
@@ -98,25 +97,18 @@ fn hostname(lua: *Lua) i32 {
     return 1;
 }
 
-fn readBatteries(greeter: *Greeter) battery.Readings {
-    greeter.requestRefresh(battery.Cache.interval_ms);
-    return greeter.battery.get(greeter.io);
-}
-
 fn getBattery(lua: *Lua, greeter: *Greeter) i32 {
-    pushValue(lua, readBatteries(greeter).combined);
+    pushValue(lua, greeter.battery.get(greeter.io).combined);
     return 1;
 }
 
 fn batteries(lua: *Lua, greeter: *Greeter) i32 {
-    pushValue(lua, readBatteries(greeter).items);
+    pushValue(lua, greeter.battery.get(greeter.io).items);
     return 1;
 }
 
-fn keyboard(lua: *Lua, greeter: *Greeter) i32 {
-    const value = readKeyboard();
-    if (value != null) greeter.requestRefresh(250);
-    pushValue(lua, value);
+fn keyboard(lua: *Lua) i32 {
+    pushValue(lua, readKeyboard());
     return 1;
 }
 

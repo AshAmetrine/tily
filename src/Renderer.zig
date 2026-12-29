@@ -72,6 +72,9 @@ pub fn render(
             ui.invalidate(.draw);
             continue;
         }
+        if (!ui.hidden) {
+            if (ui.layout.refresh_interval_ms) |ms| ui.refreshAt(.draw, frame_ms + ms);
+        }
         self.next_draw_ms = frame_ms + self.draw_ms;
         return true;
     }
