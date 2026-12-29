@@ -18,8 +18,13 @@ const Options = struct {
 allocator: std.mem.Allocator,
 win: Rect,
 random: std.Random,
-builtins: builtin.Instances = .{},
 opts: Options = .{},
+
+snow: ?builtin.Snow = null,
+stars: ?builtin.Stars = null,
+rain: ?builtin.Rain = null,
+vines: builtin.Vines = .{},
+leaves: ?builtin.Leaves = null,
 
 pub fn init(allocator: std.mem.Allocator, win: Rect, random: std.Random, opts: Options) Animation {
     return .{
@@ -31,21 +36,21 @@ pub fn init(allocator: std.mem.Allocator, win: Rect, random: std.Random, opts: O
 }
 
 pub fn deinit(self: *Animation) void {
-    if (self.builtins.snow) |*snow| snow.deinit();
-    if (self.builtins.stars) |*stars| stars.deinit();
-    if (self.builtins.rain) |*rain| rain.deinit();
-    if (self.builtins.leaves) |*leaves| leaves.deinit();
-    self.builtins.vines.deinit(self.allocator);
+    if (self.snow) |*snow| snow.deinit();
+    if (self.stars) |*stars| stars.deinit();
+    if (self.rain) |*rain| rain.deinit();
+    if (self.leaves) |*leaves| leaves.deinit();
+    self.vines.deinit(self.allocator);
 }
 
 pub fn update(self: *Animation, mode: Type, collisions: []const Rect) !void {
     const surfaces: Surfaces = .{ .win = self.win, .collision = collisions };
     return switch (mode) {
-        .snow => self.builtins.snow.?.update(self.win, collisions),
-        .stars => self.builtins.stars.?.update(),
-        .rain => self.builtins.rain.?.update(surfaces),
-        .vines => self.builtins.vines.update(self.allocator, surfaces, self.random),
-        .leaves => self.builtins.leaves.?.update(surfaces),
+        .snow => self.snow.?.update(self.win, collisions),
+        .stars => self.stars.?.update(),
+        .rain => self.rain.?.update(surfaces),
+        .vines => self.vines.update(self.allocator, surfaces, self.random),
+        .leaves => self.leaves.?.update(surfaces),
     };
 }
 
@@ -57,52 +62,52 @@ pub fn draw(
 ) !void {
     const surfaces: Surfaces = .{ .win = self.win, .collision = collisions };
     return switch (mode) {
-        .snow => self.builtins.snow.?.draw(self.win),
-        .stars => self.builtins.stars.?.draw(self.win),
-        .rain => self.builtins.rain.?.draw(self.win, self.opts.dim_colors, terminal_color),
-        .vines => self.builtins.vines.draw(surfaces, self.opts.dim_colors, terminal_color),
-        .leaves => self.builtins.leaves.?.draw(surfaces, self.opts.dim_colors, terminal_color),
+        .snow => self.snow.?.draw(self.win),
+        .stars => self.stars.?.draw(self.win),
+        .rain => self.rain.?.draw(self.win, self.opts.dim_colors, terminal_color),
+        .vines => self.vines.draw(surfaces, self.opts.dim_colors, terminal_color),
+        .leaves => self.leaves.?.draw(surfaces, self.opts.dim_colors, terminal_color),
     };
 }
 
 pub fn drawSnowOverlay(self: *Animation, collisions: []const Rect) !void {
-    try self.builtins.snow.?.drawOverlay(self.win, collisions);
+    try self.snow.?.drawOverlay(self.win, collisions);
 }
 
 pub fn resize(self: *Animation, win: Rect) !void {
-    if (self.builtins.leaves) |*leaves| try leaves.reserveColumns(win);
-    if (self.builtins.rain) |*rain| try rain.reserveColumns(win);
-    if (self.builtins.snow) |*snow| try snow.resize(win);
-    if (self.builtins.rain) |*rain| rain.resize(win);
-    if (self.builtins.leaves) |*leaves| leaves.resize(win);
+    if (self.leaves) |*leaves| try leaves.reserveColumns(win);
+    if (self.rain) |*rain| try rain.reserveColumns(win);
+    if (self.snow) |*snow| try snow.resize(win);
+    if (self.rain) |*rain| rain.resize(win);
+    if (self.leaves) |*leaves| leaves.resize(win);
     self.win = win;
     // Stars resize in `draw`.
 }
 
 pub fn prepare(self: *Animation, anim: Type) !void {
     switch (anim) {
-        .snow => if (self.builtins.snow == null) {
-            self.builtins.snow = try builtin.Snow.init(self.allocator, self.win, self.random, .{
+        .snow => if (self.snow == null) {
+            self.snow = try builtin.Snow.init(self.allocator, self.win, self.random, .{
                 .ramp = self.opts.block_ramp,
             });
         },
-        .stars => if (self.builtins.stars == null) {
-            self.builtins.stars = try builtin.Stars.init(
+        .stars => if (self.stars == null) {
+            self.stars = try builtin.Stars.init(
                 self.allocator,
                 self.random,
                 self.opts.stars,
             );
         },
-        .rain => if (self.builtins.rain == null) {
-            self.builtins.rain = try builtin.Rain.init(
+        .rain => if (self.rain == null) {
+            self.rain = try builtin.Rain.init(
                 self.allocator,
                 self.win,
                 self.random,
                 self.opts.block_ramp,
             );
         },
-        .leaves => if (self.builtins.leaves == null) {
-            self.builtins.leaves = try builtin.Leaves.init(self.allocator, self.win, self.random);
+        .leaves => if (self.leaves == null) {
+            self.leaves = try builtin.Leaves.init(self.allocator, self.win, self.random);
         },
         .vines => {},
     }

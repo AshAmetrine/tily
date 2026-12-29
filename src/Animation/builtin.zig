@@ -11,11 +11,3 @@ pub const Type = enum {
     vines,
     leaves,
 };
-
-pub const Instances = struct {
-    snow: ?Snow = null,
-    stars: ?Stars = null,
-    rain: ?Rain = null,
-    vines: Vines = .{},
-    leaves: ?Leaves = null,
-};
