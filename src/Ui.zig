@@ -184,6 +184,7 @@ pub fn scriptCount(self: *const Ui) usize {
 fn disable(self: *Ui) void {
     const failed_default = self.active == .default;
     self.replace(.stock);
+    self.hidden = false;
     if (failed_default) {
         if (self.default) |items| self.freeComponents(items);
         self.default = null;
