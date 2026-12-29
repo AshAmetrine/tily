@@ -33,20 +33,23 @@ pub fn init(
     io: std.Io,
     options: Options,
 ) !Greeter {
+    var lua = try Lua.init(allocator);
+    errdefer lua.deinit();
+
     return .{
-        .lua = try .init(allocator),
+        .lua = lua,
         .io = io,
         .commands = .{ .allocator = allocator, .io = io, .dry_run = options.dry_run },
         .battery = .init(allocator),
         .animations = .{ .io = io },
-        .ui = .{ .allocator = allocator },
+        .ui = try .init(allocator, lua.state),
         .keymaps = .{ .allocator = allocator },
         .timers = .{ .allocator = allocator },
     };
 }
 
 pub fn deinit(self: *Greeter) void {
-    if (self.hooks.pending) |pending| self.ui.discard(pending.presentation.ui);
+    self.hooks.deinit();
     self.ui.deinit();
     self.lua.deinit();
     self.keymaps.deinit();
@@ -65,9 +68,7 @@ pub fn loadConfig(
 ) !Config {
     self.lua.install(self);
     try self.animations.registerBuiltins(self.lua.state, arena);
-    const config = try self.lua.runInitFile(self.io, arena, prefix, path, validate);
-    self.ui.setDefaultFromStartup();
-    return config;
+    return self.lua.runInitFile(self.io, arena, prefix, path, validate);
 }
 
 pub fn dispatchKey(

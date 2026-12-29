@@ -32,12 +32,22 @@ pub const scope: Scope = .{
                 "Use ``opts.layer`` to specify the drawing layer.",
         },
         .{
+            .name = "get",
+            .callback = .withGreeter(get),
+            .signature = .{ .function = .{ .returns = &.{"tily.ui.Interface"} } },
+            .doc = "Returns the current interface.",
+        },
+        .{
             .name = "set",
             .callback = .withGreeter(set),
             .signature = .{ .function = .{
-                .params = &.{.{ .name = "components", .type = "tily.ui.Component[]|nil" }},
+                .params = &.{.{
+                    .name = "interface",
+                    .type = "tily.ui.Component[]|tily.ui.Interface|nil",
+                }},
             } },
-            .doc = "Replaces the current UI. Pass ``nil`` to restore the default UI.",
+            .doc = "Replaces the current interface. " ++
+                "Pass ``nil`` to restore the built-in interface.",
         },
         .{
             .name = "refresh_layout",
@@ -83,6 +93,11 @@ pub const scope: Scope = .{
         .{ .type = canvas.Color },
     },
     .types = &.{
+        .{
+            .name = "Interface",
+            .doc = "An immutable collection of UI components.",
+            .definition = .{ .fields = &.{} },
+        },
         .{ .name = "Colors", .definition = .{ .fields = &.{
             .{ .name = "fg", .signature = "Color|integer|string", .optional = true },
             .{ .name = "bg", .signature = "Color|integer|string", .optional = true },
@@ -149,9 +164,7 @@ pub const scope: Scope = .{
             .{
                 .name = "update",
                 .signature = "fun(screen: Rect, elapsed_ms: integer)",
-                .doc = "Advances the component on each tick while it is visible. " ++
-                    "After adding an update callback to an inactive component, " ++
-                    "call ``tily.ui.refresh_layout()``.",
+                .doc = "Called on each tick while the component is visible.",
                 .optional = true,
             },
             .{
@@ -190,21 +203,76 @@ const navigation_scope: Scope = .{
     .exports = &.{ navigation(.left), navigation(.right), navigation(.up), navigation(.down) },
 };
 
-pub const Component = struct {
-    greeter: *Greeter,
-    ref: i32,
-    number: u32,
+pub const Interface = struct {
+    const metatable = "tily.ui.Interface";
 
-    pub fn clone(self: Component) Component {
-        const lua = self.greeter.lua.state;
-        _ = lua.getIndexRaw(zlua.registry_index, self.ref);
-        var copy = self;
-        copy.ref = lua.ref(zlua.registry_index);
-        return copy;
+    lua: *Lua,
+    registry_ref: i32,
+    items: []const Ui.Component,
+
+    pub fn initBuiltin(lua: *Lua, defaults: []const Ui.Component) !Interface {
+        try lua.newMetatable(metatable);
+        lua.pushBoolean(false);
+        lua.setField(-2, "__metatable");
+        lua.pop(1);
+
+        const items = begin(lua, defaults.len);
+        @memcpy(items, defaults);
+        return finish(lua, lua, items);
     }
 
-    pub fn deinit(self: Component) void {
-        self.greeter.lua.state.unref(zlua.registry_index, self.ref);
+    // Store callbacks with the interface so Lua can free unused interfaces.
+    fn begin(lua: *Lua, count: usize) []Ui.Component {
+        const items = lua.newUserdataSlice(Ui.Component, count);
+        _ = lua.getMetatableRegistry(metatable);
+        lua.setMetatable(-2);
+        lua.newTable();
+        return items;
+    }
+
+    fn finish(lua: *Lua, main: *Lua, items: []const Ui.Component) Interface {
+        lua.setFnEnvironment(-2) catch unreachable;
+        return .{ .lua = main, .registry_ref = lua.ref(zlua.registry_index), .items = items };
+    }
+
+    pub fn ref(self: Interface) Interface {
+        _ = self.lua.getIndexRaw(zlua.registry_index, self.registry_ref);
+        return .{
+            .lua = self.lua,
+            .registry_ref = self.lua.ref(zlua.registry_index),
+            .items = self.items,
+        };
+    }
+
+    pub fn unref(self: Interface) void {
+        self.lua.unref(zlua.registry_index, self.registry_ref);
+    }
+
+    fn pushCallbacks(self: Interface, lua: *Lua) void {
+        _ = lua.getIndexRaw(zlua.registry_index, self.registry_ref);
+        lua.getFnEnvironment(-1);
+        lua.remove(-2);
+    }
+};
+
+pub const Component = struct {
+    greeter: *Greeter,
+    number: u32,
+    callbacks: Callbacks = .{},
+
+    const Callbacks = struct {
+        layout: ?i32 = null,
+        update: ?i32 = null,
+        draw: ?i32 = null,
+        draw_scene: ?i32 = null,
+        draw_foreground: ?i32 = null,
+    };
+
+    fn pushCallback(self: Component, ref: i32) void {
+        const lua = self.greeter.lua.state;
+        self.greeter.ui.active.pushCallbacks(lua);
+        _ = lua.getIndexRaw(-1, ref);
+        lua.remove(-2);
     }
 
     pub fn resolve(self: Component, frame: canvas.LayoutFrame) !?canvas.ResolvedLayout {
@@ -231,26 +299,17 @@ pub const Component = struct {
         return error.ComponentFailed;
     }
 
-    pub fn hasUpdate(self: Component) bool {
-        const lua = self.greeter.lua.state;
-        _ = lua.getIndexRaw(zlua.registry_index, self.ref);
-        defer lua.pop(1);
-        return stack.rawFieldType(lua, -1, "update") != .nil;
-    }
-
-    pub fn update(self: Component, screen: Rect, elapsed_ms: i64) !bool {
+    pub fn update(self: Component, screen: Rect, elapsed_ms: i64) !void {
+        const ref = self.callbacks.update orelse return;
         const lua = self.greeter.lua.state;
         const top = lua.getTop();
         defer lua.setTop(top);
 
-        _ = lua.getIndexRaw(zlua.registry_index, self.ref);
-        if (stack.getRawField(lua, -1, "update") == .nil) return false;
+        self.pushCallback(ref);
         stack.pushValue(lua, screen);
         lua.pushNumber(@floatFromInt(elapsed_ms));
         self.greeter.lua.call(.update, .{ .args = 2 }) catch |err|
             return self.reportFailure("update", err);
-        // The callback can remove itself without requesting another layout.
-        return stack.rawFieldType(lua, -1, "update") != .nil;
     }
 
     pub fn draw(
@@ -259,12 +318,14 @@ pub const Component = struct {
         layout: *const canvas.ResolvedLayout,
         view: canvas.View,
     ) !void {
-        const callback = @tagName(pass);
+        const ref = switch (pass) {
+            inline else => |p| @field(self.callbacks, @tagName(p)),
+        } orelse return;
         const lua = self.greeter.lua.state;
         const top = lua.getTop();
         defer lua.setTop(top);
 
-        if (pushCallback(lua, self.ref, callback) == .nil) return;
+        self.pushCallback(ref);
         canvas.push(lua, self.greeter);
         pushLoginState(lua, view);
         stack.pushValue(lua, layout.bounds);
@@ -275,18 +336,9 @@ pub const Component = struct {
             .view = view,
         };
         self.greeter.lua.call(.{ .draw = &frame }, .{ .args = 3 }) catch |err|
-            return self.reportFailure(callback, err);
+            return self.reportFailure(@tagName(pass), err);
     }
 };
-
-fn pushCallback(lua: *Lua, ref: i32, name: [:0]const u8) zlua.LuaType {
-    if (lua.getIndexRaw(zlua.registry_index, ref) != .table) {
-        return .nil;
-    }
-    const kind = stack.getRawField(lua, -1, name);
-    lua.remove(-2);
-    return kind;
-}
 
 fn hide(_: *Lua, greeter: *Greeter) i32 {
     greeter.setHidden(true);
@@ -298,30 +350,35 @@ fn show(_: *Lua, greeter: *Greeter) i32 {
     return 0;
 }
 
-fn readRefreshInterval(lua: *Lua, index: i32) ?u32 {
-    const kind = stack.getRawField(lua, index, "refresh_interval_ms");
-    defer lua.pop(1);
-    if (kind == .nil) return null;
-    return stack.readDuration(lua, -1, "refresh_interval_ms");
-}
-
-fn validateComponent(lua: *Lua, index: i32, position: c_int) ?u32 {
+fn readComponent(
+    lua: *Lua,
+    greeter: *Greeter,
+    index: i32,
+    number: u32,
+    callbacks: i32,
+) Ui.Component {
     if (lua.typeOf(index) != .table) {
-        lua.raiseErrorStr("UI component %d must be a table", .{position});
+        lua.raiseErrorStr("UI component %d must be a table", .{number});
     }
-    if (stack.rawFieldType(lua, index, "layout") != .function) {
-        lua.raiseErrorStr("UI component %d: layout must be a function", .{position});
-    }
-    const optional = comptime [_][:0]const u8{"update"} ++ std.meta.fieldNames(canvas.Pass);
-    for (optional) |name| {
-        switch (stack.rawFieldType(lua, index, name)) {
-            .nil, .function => {},
-            else => lua.raiseErrorStr("UI component %d: %s must be a function", .{
-                position, name.ptr,
-            }),
+    var item: Component = .{ .greeter = greeter, .number = number };
+    inline for (comptime std.meta.fieldNames(Component.Callbacks)) |name| {
+        const required = comptime std.mem.eql(u8, name, "layout");
+        const kind = stack.getRawField(lua, index, name);
+        if (kind == .function) {
+            @field(item.callbacks, name) = lua.ref(callbacks);
+        } else if (kind == .nil and !required) {
+            lua.pop(1);
+        } else {
+            lua.raiseErrorStr("UI component %d: %s must be a function", .{ number, name.ptr });
         }
     }
-    return readRefreshInterval(lua, index);
+
+    var component: Ui.Component = .{ .kind = .{ .script = item } };
+    if (stack.getRawField(lua, index, "refresh_interval_ms") != .nil) {
+        component.refresh_interval_ms = stack.readDuration(lua, -1, "refresh_interval_ms");
+    }
+    lua.pop(1);
+    return component;
 }
 
 fn requireMutable(lua: *Lua, phase: Phase, comptime name: []const u8) void {
@@ -336,7 +393,6 @@ fn requireMutable(lua: *Lua, phase: Phase, comptime name: []const u8) void {
 
 fn add(lua: *Lua, greeter: *Greeter) i32 {
     requireMutable(lua, greeter.lua.phase, "tily.ui.add");
-    const interval = validateComponent(lua, 1, 1);
     const layer = switch (lua.typeOf(2)) {
         .none, .nil => Layer.foreground,
         .table => blk: {
@@ -348,56 +404,71 @@ fn add(lua: *Lua, greeter: *Greeter) i32 {
         },
         else => lua.raiseErrorStr("tily.ui.add expects an options table", .{}),
     };
-    const item: Component = .{
-        .greeter = greeter,
-        .ref = stack.refValue(lua, 1),
-        .number = @intCast(greeter.ui.scriptCount() + 1),
-    };
-    greeter.ui.append(.{
-        .kind = .{ .script = item },
-        .layer = layer,
-        .refresh_interval_ms = interval,
-    }) catch {
-        item.deinit();
-        lua.raiseErrorStr("tily.ui.add: out of memory", .{});
-    };
+    const ui = &greeter.ui;
+    const previous = ui.active;
+    const items = Interface.begin(lua, previous.items.len + 1);
+    const callbacks = lua.getTop();
+    @memcpy(items[0..previous.items.len], previous.items);
+    previous.pushCallbacks(lua);
+    for (1..lua.lenRaw(-1) + 1) |i| {
+        _ = lua.getIndexRaw(-1, @intCast(i));
+        lua.setIndexRaw(callbacks, @intCast(i));
+    }
+    lua.pop(1);
+
+    const number: u32 = @intCast(ui.scriptCount() + 1);
+    var item = readComponent(lua, greeter, 1, number, callbacks);
+    item.layer = layer;
+    items[previous.items.len] = item;
+    ui.set(Interface.finish(lua, greeter.lua.state, items), .append);
     return 0;
+}
+
+fn get(lua: *Lua, greeter: *Greeter) i32 {
+    _ = lua.getIndexRaw(zlua.registry_index, greeter.ui.active.registry_ref);
+    return 1;
 }
 
 fn set(lua: *Lua, greeter: *Greeter) i32 {
     requireMutable(lua, greeter.lua.phase, "tily.ui.set");
     const state = &greeter.ui;
-    if (lua.typeOf(1) == .nil) {
-        state.set(null);
-        return 0;
-    }
     const invalid_list = "tily.ui.set expects a list of components";
-    if (lua.typeOf(1) != .table) lua.raiseErrorStr(invalid_list, .{});
+    switch (lua.typeOf(1)) {
+        .nil => {
+            state.set(state.builtin.ref(), .replace);
+            return 0;
+        },
+        .userdata => {
+            const items = lua.checkUserdataSlice(Ui.Component, 1, Interface.metatable);
+            state.set(.{
+                .lua = greeter.lua.state,
+                .registry_ref = stack.refValue(lua, 1),
+                .items = items,
+            }, .replace);
+            return 0;
+        },
+        .table => {},
+        else => lua.raiseErrorStr("tily.ui.set expects components, an interface or nil", .{}),
+    }
 
     const count = lua.lenRaw(1);
     var seen: usize = 0;
     lua.pushNil();
     while (lua.next(1)) : (lua.pop(1)) {
-        const index = stack.arrayIndex(u31, lua, -2, count) orelse
+        _ = stack.arrayIndex(u31, lua, -2, count) orelse
             lua.raiseErrorStr(invalid_list, .{});
-        _ = validateComponent(lua, -1, index);
         seen += 1;
     }
     if (seen != count) lua.raiseErrorStr(invalid_list, .{});
 
-    const components = state.allocator.alloc(Ui.Component, count) catch
-        lua.raiseErrorStr("tily.ui.set: out of memory", .{});
+    const components = Interface.begin(lua, count);
+    const callbacks = lua.getTop();
     for (components, 1..) |*component, i| {
         _ = lua.getIndexRaw(1, @intCast(i));
-        const interval = readRefreshInterval(lua, -1);
-        const item: Component = .{
-            .greeter = greeter,
-            .ref = lua.ref(zlua.registry_index),
-            .number = @intCast(i),
-        };
-        component.* = .{ .kind = .{ .script = item }, .refresh_interval_ms = interval };
+        component.* = readComponent(lua, greeter, -1, @intCast(i), callbacks);
+        lua.pop(1);
     }
-    state.set(components);
+    state.set(Interface.finish(lua, greeter.lua.state, components), .replace);
     return 0;
 }
 
@@ -460,7 +531,7 @@ const Layout = struct {
 
 fn resolveLayout(item: Component, frame: canvas.LayoutFrame) !?canvas.ResolvedLayout {
     const lua = item.greeter.lua.state;
-    if (pushCallback(lua, item.ref, "layout") == .nil) return error.ExpectedLayoutFunction;
+    item.pushCallback(item.callbacks.layout.?);
     const screen = frame.screen;
     stack.pushValue(lua, screen);
     pushLoginState(lua, frame.view);

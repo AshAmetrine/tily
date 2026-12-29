@@ -73,6 +73,10 @@ pub const State = struct {
     generation: u32 = 0,
     pending: ?Pending = null,
 
+    pub fn deinit(self: *State) void {
+        if (self.pending) |pending| pending.presentation.ui.deinit();
+    }
+
     pub fn reject(self: *State) bool {
         self.failures +|= 1;
         return self.failure_hook != null;
@@ -103,7 +107,7 @@ pub const State = struct {
             fields.selectKeymap(keymap);
             return presentation.restore(greeter, animation);
         };
-        greeter.ui.discard(presentation.ui);
+        presentation.ui.deinit();
     }
 
     pub fn authenticate(greeter: *Greeter, animation: *Animation) bool {

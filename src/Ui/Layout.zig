@@ -44,10 +44,11 @@ pub fn append(
     allocator: std.mem.Allocator,
     view: Ui.View,
     entry: Entry,
-    animated: bool,
 ) !void {
     try self.entries.append(allocator, entry);
-    if (animated) self.animated = true;
+    if (entry.component.kind == .script and entry.component.kind.script.callbacks.update != null) {
+        self.animated = true;
+    }
     if (entry.component.refresh_interval_ms) |ms| {
         self.refresh_interval_ms = @min(self.refresh_interval_ms orelse ms, ms);
     }

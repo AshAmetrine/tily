@@ -1,4 +1,5 @@
 const std = @import("std");
+const zlua = @import("zlua");
 const time = @import("time.zig");
 const Animation = @import("Animation.zig");
 const Login = @import("Login.zig");
@@ -22,26 +23,24 @@ pub const Component = struct {
     refresh_interval_ms: ?u32 = null,
 };
 
+const Interface = Lua.ui.Interface;
 const defaults = [_]Component{ .{ .kind = .login_box }, .{ .kind = .key_hints } };
 
 pub const Snapshot = struct {
     interface: Interface,
     hidden: bool,
     pending_focus: ?Fields.Field,
-};
 
-const Interface = union(enum) {
-    default,
-    stock,
-    owned: []Component,
-    borrowed: []const Component,
+    pub fn deinit(self: Snapshot) void {
+        self.interface.unref();
+    }
 };
 
 allocator: std.mem.Allocator,
 login_box: LoginBox = .{},
 style: View.Style = .{},
-active: Interface = .default,
-default: ?[]Component = null,
+builtin: Interface,
+active: Interface,
 layout: Layout = .{},
 hidden: bool = false,
 dirty: ?Refresh = .layout,
@@ -51,6 +50,17 @@ refresh: struct {
 } = .{},
 started_ms: ?i64 = null,
 pending_focus: ?Fields.Field = null,
+
+pub fn init(allocator: std.mem.Allocator, lua: *zlua.Lua) !Ui {
+    const builtin = try Interface.initBuiltin(lua, &defaults);
+    return .{ .allocator = allocator, .builtin = builtin, .active = builtin.ref() };
+}
+
+pub fn deinit(self: *Ui) void {
+    self.active.unref();
+    self.builtin.unref();
+    self.layout.deinit(self.allocator);
+}
 
 pub fn setHidden(self: *Ui, hidden: bool, during_layout: bool) void {
     if (self.hidden == hidden) return;
@@ -80,17 +90,8 @@ pub fn layoutDue(self: *const Ui, now_ms: i64) bool {
     return now_ms >= layout_ms;
 }
 
-fn components(self: *const Ui) []const Component {
-    return switch (self.active) {
-        .default => self.default orelse &defaults,
-        .stock => &defaults,
-        .owned => |items| items,
-        .borrowed => |items| items,
-    };
-}
-
 pub fn usesBuiltinInterface(self: *const Ui) bool {
-    const items = self.components();
+    const items = self.active.items;
     return items.len != 0 and items[0].kind == .login_box;
 }
 
@@ -98,44 +99,19 @@ pub fn usesBuiltinLayout(self: *const Ui) bool {
     return self.usesBuiltinInterface() or self.layout.fallback;
 }
 
-pub fn append(self: *Ui, item: Component) !void {
-    const previous = self.components();
-    const items = if (self.active == .owned)
-        try self.allocator.realloc(self.active.owned, previous.len + 1)
-    else blk: {
-        const copy = try self.allocator.alloc(Component, previous.len + 1);
-        @memcpy(copy[0..previous.len], previous);
-        for (copy[0..previous.len]) |*component| {
-            if (component.kind == .script)
-                component.kind.script = component.kind.script.clone();
-        }
-        break :blk copy;
-    };
-    items[previous.len] = item;
-    // Appending keeps the running components' clock.
-    self.active = .{ .owned = items };
+/// Takes ownership of the interface reference.
+pub fn set(self: *Ui, interface: Interface, mode: enum { replace, append }) void {
+    if (mode == .replace and self.active.items.ptr != interface.items.ptr) {
+        self.started_ms = null;
+    }
+    self.active.unref();
+    self.active = interface;
     self.invalidate(.layout);
 }
 
-pub fn setDefaultFromStartup(self: *Ui) void {
-    if (self.active != .owned) return;
-    self.default = self.active.owned;
-    self.active = .default;
-}
-
-/// Takes ownership of items. Null selects the startup UI.
-pub fn set(self: *Ui, items: ?[]Component) void {
-    self.replace(if (items) |list| .{ .owned = list } else .default);
-}
-
-/// Login hooks cannot overlap. If the UI owns a list, transfer it to the
-/// snapshot and borrow it until the hook appends or replaces components.
-pub fn save(self: *Ui) Snapshot {
-    const interface = self.active;
-    std.debug.assert(interface != .borrowed);
-    if (interface == .owned) self.active = .{ .borrowed = interface.owned };
+pub fn save(self: *const Ui) Snapshot {
     return .{
-        .interface = interface,
+        .interface = self.active.ref(),
         .hidden = self.hidden,
         .pending_focus = self.pending_focus,
     };
@@ -144,52 +120,17 @@ pub fn save(self: *Ui) Snapshot {
 pub fn restore(self: *Ui, snapshot: Snapshot) void {
     self.pending_focus = snapshot.pending_focus;
     self.setHidden(snapshot.hidden, false);
-    self.replace(snapshot.interface);
-}
-
-pub fn discard(self: *Ui, snapshot: Snapshot) void {
-    if (self.active == .borrowed) {
-        self.active = snapshot.interface;
-    } else if (snapshot.interface == .owned) {
-        self.freeComponents(snapshot.interface.owned);
-    }
-}
-
-fn replace(self: *Ui, interface: Interface) void {
-    const previous = self.active;
-    const old_items = self.components();
-    self.active = interface;
-    if (old_items.ptr != self.components().ptr) self.started_ms = null;
-    if (previous == .owned) self.freeComponents(previous.owned);
-    self.invalidate(.layout);
-}
-
-fn freeComponents(self: *Ui, items: []Component) void {
-    for (items) |component| {
-        if (component.kind == .script) component.kind.script.deinit();
-    }
-    self.allocator.free(items);
-}
-
-pub fn deinit(self: *Ui) void {
-    if (self.active == .owned) self.freeComponents(self.active.owned);
-    if (self.default) |items| self.freeComponents(items);
-    self.layout.deinit(self.allocator);
+    self.set(snapshot.interface, .replace);
 }
 
 pub fn scriptCount(self: *const Ui) usize {
-    const count = self.components().len;
+    const count = self.active.items.len;
     return if (self.usesBuiltinInterface()) count - defaults.len else count;
 }
 
 fn disable(self: *Ui) void {
-    const failed_default = self.active == .default;
-    self.replace(.stock);
+    self.set(self.builtin.ref(), .replace);
     self.hidden = false;
-    if (failed_default) {
-        if (self.default) |items| self.freeComponents(items);
-        self.default = null;
-    }
 }
 
 // Preserve focus until a key requires a visible field.
@@ -261,7 +202,7 @@ pub fn rebuild(
             self.dirty = .draw;
             self.refresh = .{};
             if (self.started_ms == null) self.started_ms = now_ms;
-            try self.resolveAll(frame, self.components());
+            try self.resolveAll(frame, self.active.items);
             if (self.dirty != .layout) break;
         }
         if (view.autologin != null) return;
@@ -299,11 +240,10 @@ fn resolveAll(
             .script => |item| item.resolve(frame) catch return self.disable(),
         };
         const layout = resolved orelse continue;
-        const animated = component.kind == .script and component.kind.script.hasUpdate();
         try self.layout.append(self.allocator, frame.view, .{
             .component = component,
             .layout = layout,
-        }, animated);
+        });
     }
 }
 
@@ -317,14 +257,11 @@ pub fn needsTick(self: *const Ui) bool {
 
 pub fn update(self: *Ui, screen: Rect, now_ms: i64) void {
     const elapsed_ms = now_ms - self.started_ms.?;
-    self.layout.animated = false;
     for (self.layout.entries.items) |entry| {
         if (self.hidden) break;
         if (entry.component.kind != .script) continue;
         const item = entry.component.kind.script;
-        const animated = item.update(screen, elapsed_ms) catch
-            return self.disable();
-        if (animated) self.layout.animated = true;
+        item.update(screen, elapsed_ms) catch return self.disable();
     }
 }
 

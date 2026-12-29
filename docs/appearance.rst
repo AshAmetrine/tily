@@ -281,6 +281,10 @@ To move a marker across the top of the screen:
 
 See :lua:class:`tily.ui.Canvas` for the available drawing functions.
 
+.. lua:autofunction:: tily.ui.get
+
+.. lua:autoclass:: tily.ui.Interface
+
 .. lua:autofunction:: tily.ui.set
 
 To display only the built-in login box without key hints:
@@ -291,15 +295,21 @@ To display only the built-in login box without key hints:
        tily.ui.builtin.login_box,
    })
 
-``tily.ui.set(nil)`` restores the interface defined by your configuration.
-If no custom interface is defined, Tily uses the built-in layout.
+To toggle between the current interface and the built-in login box with ``F5``:
 
 .. code-block:: lua
 
+   local previous
+
    tily.keymap.set("F5", function()
-       tily.ui.set({ tily.ui.builtin.login_box })
+       if previous then
+           tily.ui.set(previous)
+           previous = nil
+       else
+           previous = tily.ui.get()
+           tily.ui.set({ tily.ui.builtin.login_box })
+       end
    end)
-   tily.keymap.set("F6", function() tily.ui.set(nil) end)
 
 If a required login field is missing, Tily falls back to the built-in layout.
 
