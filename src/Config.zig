@@ -1,4 +1,4 @@
-const Depth = @import("Animation/depth.zig");
+const depth = @import("Animation/depth.zig");
 const ipc = @import("zgsld").ipc;
 
 info_line: InfoLineOptions = .{},
@@ -27,7 +27,7 @@ pub const AnimationOptions = struct {
     tick_rate: u16 = 15,
     /// Animation redraws per second, from 1 to 1000. Null draws after each update.
     max_fps: ?u16 = null,
-    block_ramp: Depth.Ramp = .half,
+    block_ramp: depth.Ramp = .half,
 };
 
 pub const InfoLineOptions = struct {

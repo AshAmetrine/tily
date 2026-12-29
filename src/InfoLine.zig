@@ -1,8 +1,8 @@
 const std = @import("std");
-const locale = @import("Locale.zig");
+const locale = @import("locale.zig");
 const ListCursor = @import("list_cursor.zig").ListCursor;
-const Terminal = @import("terminal.zig");
-const Rect = Terminal.Rect;
+const terminal = @import("terminal.zig");
+const Rect = terminal.Rect;
 
 const InfoLine = @This();
 
@@ -70,9 +70,9 @@ pub fn isEmpty(self: InfoLine) bool {
 pub fn draw(
     self: InfoLine,
     win: Rect,
-    attrs: Terminal.Attributes,
+    attrs: terminal.Attributes,
     focused: bool,
-    error_fg: Terminal.Attributes.AttributeSet,
+    error_fg: terminal.Attributes.AttributeSet,
 ) !void {
     const msg = self.messages.current() orelse return;
     var text_attrs = attrs;
@@ -83,7 +83,7 @@ pub fn draw(
         .literal, .owned => |value| value,
         .msgid => |value| locale.gettext(value),
     };
-    try Terminal.drawListLine(win, text, text_attrs, .{
+    try terminal.drawListLine(win, text, text_attrs, .{
         .alignment = .center,
         .show_prev = self.messages.hasPrev(),
         .show_next = self.messages.hasNext(),

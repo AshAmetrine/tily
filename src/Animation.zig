@@ -1,8 +1,8 @@
 const std = @import("std");
-const Terminal = @import("terminal.zig");
-const Rect = Terminal.Rect;
+const terminal = @import("terminal.zig");
+const Rect = terminal.Rect;
 const Surfaces = @import("Animation/Surfaces.zig");
-const Depth = @import("Animation/depth.zig");
+const depth = @import("Animation/depth.zig");
 const builtin = @import("Animation/builtin.zig");
 
 const Animation = @This();
@@ -11,7 +11,7 @@ pub const Type = builtin.Type;
 
 const Options = struct {
     dim_colors: bool = true,
-    block_ramp: Depth.Ramp = .half,
+    block_ramp: depth.Ramp = .half,
     stars: builtin.Stars.Options = .{},
 };
 
@@ -53,7 +53,7 @@ pub fn draw(
     self: *const Animation,
     mode: Type,
     collisions: []const Rect,
-    terminal_color: *const Terminal.Color,
+    terminal_color: *const terminal.Color,
 ) !void {
     const surfaces: Surfaces = .{ .win = self.win, .collision = collisions };
     return switch (mode) {

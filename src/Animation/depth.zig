@@ -1,5 +1,5 @@
-const Terminal = @import("../terminal.zig");
-const Rect = Terminal.Rect;
+const terminal = @import("../terminal.zig");
+const Rect = terminal.Rect;
 
 pub const units_per_cell = 8;
 pub const Ramp = enum {
@@ -17,7 +17,7 @@ pub const Ramp = enum {
 
 pub const Style = struct {
     ramp: Ramp,
-    attrs: Terminal.Attributes = .{},
+    attrs: terminal.Attributes = .{},
 };
 
 pub fn drawColumn(win: Rect, x: u31, bottom: u31, depth: u64, style: Style) !void {

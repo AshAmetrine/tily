@@ -7,7 +7,7 @@ const stack = @import("stack.zig");
 const Lua = zlua.Lua;
 const Focus = @import("animation.zig").Focus;
 const Fields = @import("../Login.zig").Fields;
-const Terminal = @import("../terminal.zig");
+const terminal = @import("../terminal.zig");
 
 const EventKey = tb.Event.Key;
 
@@ -196,7 +196,7 @@ pub const State = struct {
             return .consumed;
         }
         if (active.target != .login) return .consumed;
-        const printable = !key.mods.ctrl and !key.mods.alt and Terminal.isPrintable(key.codepoint);
+        const printable = !key.mods.ctrl and !key.mods.alt and terminal.isPrintable(key.codepoint);
         if (!map.text_input and printable and target.fields.?.focusedInput() != null) {
             return .consumed;
         }
@@ -481,7 +481,7 @@ fn readDescription(lua: *Lua, index: i32) ?[]const u8 {
         lua.raiseErrorStr("key description must be valid UTF-8", .{});
     var iter = view.iterator();
     while (iter.nextCodepoint()) |codepoint| {
-        if (!Terminal.isPrintable(codepoint)) {
+        if (!terminal.isPrintable(codepoint)) {
             lua.raiseErrorStr("key description must be printable", .{});
         }
     }
@@ -499,9 +499,9 @@ fn nextKey(rest: *[]const u8) ?EventKey {
 }
 
 fn takePrintable(rest: *[]const u8) ?u21 {
-    const ch = Terminal.decodeUtf8(rest.*) orelse return null;
+    const ch = terminal.decodeUtf8(rest.*) orelse return null;
     rest.* = rest.*[ch.len..];
-    return if (Terminal.isPrintable(ch.codepoint)) ch.codepoint else null;
+    return if (terminal.isPrintable(ch.codepoint)) ch.codepoint else null;
 }
 
 fn parseKey(text: []const u8) ?EventKey {
@@ -537,7 +537,7 @@ fn parseKey(text: []const u8) ?EventKey {
 // Match the characters and named keys Termbox produces for control bytes.
 fn normalize(event: EventKey) EventKey {
     var key = event;
-    if (key.mods.shift and Terminal.isPrintable(key.codepoint)) {
+    if (key.mods.shift and terminal.isPrintable(key.codepoint)) {
         if (key.codepoint >= 'a' and key.codepoint <= 'z') key.codepoint -= 'a' - 'A';
         key.mods.shift = false;
     }

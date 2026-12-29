@@ -1,8 +1,8 @@
 const std = @import("std");
-const Terminal = @import("../../terminal.zig");
-const Rect = Terminal.Rect;
+const terminal = @import("../../terminal.zig");
+const Rect = terminal.Rect;
 const Surfaces = @import("../Surfaces.zig");
-const Depth = @import("../depth.zig");
+const depth = @import("../depth.zig");
 
 const Rain = @This();
 
@@ -11,7 +11,7 @@ const full_ticks = 10;
 const max_drops = 48;
 const slow_speed = 2;
 const fast_speed = 4;
-const units_per_cell = Depth.units_per_cell;
+const units_per_cell = depth.units_per_cell;
 const half_cell = units_per_cell / 2;
 
 const Drop = struct {
@@ -26,7 +26,7 @@ const Splash = struct { x: u31, y: u31 };
 
 allocator: std.mem.Allocator,
 random: std.Random,
-ramp: Depth.Ramp,
+ramp: depth.Ramp,
 width: u31 = 0,
 height: u31 = 0,
 drops: [max_drops]Drop = undefined,
@@ -40,7 +40,7 @@ water_depth: u64 = 0, // Eighths of a cell.
 hold: u8 = 0,
 phase: enum { puddles, rising, holding, draining } = .puddles,
 
-pub fn init(allocator: std.mem.Allocator, win: Rect, random: std.Random, ramp: Depth.Ramp) !Rain {
+pub fn init(allocator: std.mem.Allocator, win: Rect, random: std.Random, ramp: depth.Ramp) !Rain {
     var self: Rain = .{
         .allocator = allocator,
         .random = random,
@@ -214,10 +214,10 @@ pub fn draw(
     self: *const Rain,
     win: Rect,
     dim_colors: bool,
-    terminal_color: *const Terminal.Color,
+    terminal_color: *const terminal.Color,
 ) !void {
     if (win.isEmpty()) return;
-    const blue: Terminal.Attributes = .{ .fg = terminal_color.namedColor(.blue, .{}) };
+    const blue: terminal.Attributes = .{ .fg = terminal_color.namedColor(.blue, .{}) };
     if (self.phase != .draining) try self.drawDrops(win, blue);
 
     // A drop may share a cell with a partially filled water block.
@@ -227,17 +227,17 @@ pub fn draw(
             if (puddle) try win.setCell(@intCast(x), win.height - 1, glyph, blue);
         }
     } else {
-        const water: Depth.Style = .{
+        const water: depth.Style = .{
             .ramp = self.ramp,
             .attrs = .{ .fg = terminal_color.namedColor(.blue, .{ .dim = dim_colors }) },
         };
         for (0..win.width) |x| {
-            try Depth.drawColumn(win, @intCast(x), win.height, self.water_depth, water);
+            try depth.drawColumn(win, @intCast(x), win.height, self.water_depth, water);
         }
     }
 }
 
-fn drawDrops(self: *const Rain, win: Rect, blue: Terminal.Attributes) !void {
+fn drawDrops(self: *const Rain, win: Rect, blue: terminal.Attributes) !void {
     const water_level = self.waterLevel();
     for (self.drops[0..self.drop_count]) |drop| {
         if (drop.y < 0 or drop.y >= water_level) continue;

@@ -1,6 +1,6 @@
 const zlua = @import("zlua");
 const LoginBox = @import("../../Ui.zig").LoginBox;
-const Terminal = @import("../../terminal.zig");
+const terminal = @import("../../terminal.zig");
 const Greeter = @import("../../Greeter.zig");
 const Scope = @import("../Scope.zig");
 const config = @import("../setup.zig");
@@ -8,7 +8,7 @@ const canvas = @import("canvas.zig");
 const pushValue = @import("../stack.zig").pushValue;
 
 const Lua = zlua.Lua;
-const Rect = Terminal.Rect;
+const Rect = terminal.Rect;
 const namespace = "tily.ui.builtin.login_box";
 
 pub const scope: Scope = .{

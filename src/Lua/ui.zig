@@ -1,13 +1,13 @@
 const std = @import("std");
 const time = @import("../time.zig");
-const Layer = @import("../Layer.zig");
+const layers = @import("../layers.zig");
 const zlua = @import("zlua");
 const Config = @import("../Config.zig");
 const Phase = @import("../Lua.zig").Phase;
 const Ui = @import("../Ui.zig");
 const Fields = @import("../Login.zig").Fields;
-const Terminal = @import("../terminal.zig");
-const Rect = Terminal.Rect;
+const terminal = @import("../terminal.zig");
+const Rect = terminal.Rect;
 const Greeter = @import("../Greeter.zig");
 const Scope = @import("Scope.zig");
 const stack = @import("stack.zig");
@@ -403,10 +403,10 @@ fn requireMutable(lua: *Lua, phase: Phase, comptime name: []const u8) void {
 fn add(lua: *Lua, greeter: *Greeter) i32 {
     requireMutable(lua, greeter.lua.phase, "tily.ui.add");
     const layer = switch (lua.typeOf(2)) {
-        .none, .nil => Layer.foreground,
+        .none, .nil => layers.foreground,
         .table => blk: {
             _ = stack.getRawField(lua, 2, "layer");
-            const layer = canvas.readLayer(lua, -1, Layer.foreground) catch
+            const layer = canvas.readLayer(lua, -1, layers.foreground) catch
                 lua.raiseErrorStr("tily.ui.add: layer must be an integer from 0 to 255", .{});
             lua.pop(1);
             break :blk layer;

@@ -2,9 +2,9 @@ const std = @import("std");
 const tb = @import("termbox2");
 const Key = tb.Event.Key;
 const ipc = @import("zgsld").ipc;
-const locale = @import("Locale.zig");
+const locale = @import("locale.zig");
 pub const Fields = @import("Login/Fields.zig");
-const Terminal = @import("terminal.zig");
+const terminal = @import("terminal.zig");
 
 const Login = @This();
 
@@ -359,12 +359,12 @@ fn displayText(allocator: std.mem.Allocator, message: []const u8) ![]u8 {
     // Each message occupies one row. Replace control characters and invalid UTF-8.
     var i: usize = 0;
     while (i < text.len) {
-        const ch = Terminal.decodeUtf8(text[i..]) orelse {
+        const ch = terminal.decodeUtf8(text[i..]) orelse {
             text[i] = '?';
             i += 1;
             continue;
         };
-        if (Terminal.isControl(ch.codepoint)) {
+        if (terminal.isControl(ch.codepoint)) {
             @memset(text[i..][0..ch.len], ' ');
         }
         i += ch.len;

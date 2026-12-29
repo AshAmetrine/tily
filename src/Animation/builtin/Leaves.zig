@@ -1,8 +1,8 @@
 const std = @import("std");
-const Terminal = @import("../../terminal.zig");
-const Rect = Terminal.Rect;
+const terminal = @import("../../terminal.zig");
+const Rect = terminal.Rect;
 const Surfaces = @import("../Surfaces.zig");
-const Pile = @import("../pile.zig");
+const pile = @import("../pile.zig");
 
 const Leaves = @This();
 const Surface = Surfaces.Surface;
@@ -12,8 +12,8 @@ const Leaf = struct {
     ochre: bool,
 
     const Colors = struct {
-        red: Terminal.Attributes.AttributeSet,
-        yellow: Terminal.Attributes.AttributeSet,
+        red: terminal.Attributes.AttributeSet,
+        yellow: terminal.Attributes.AttributeSet,
     };
 
     fn rotate(self: *Leaf) void {
@@ -262,9 +262,9 @@ fn liftGustRow(self: *Leaves, row: u31, surfaces: Surfaces) !void {
     for (1..surfaces.collision.len + 1) |i| {
         const surface = surfaces.get(i) orelse continue;
         if (surface.row > row + 1) continue;
-        const pile = self.ledges.items[i - 1].items[0..surface.width];
-        try self.particles.ensureUnusedCapacity(self.allocator, pile.len);
-        for (pile, surface.left..) |*stack, column| {
+        const columns = self.ledges.items[i - 1].items[0..surface.width];
+        try self.particles.ensureUnusedCapacity(self.allocator, columns.len);
+        for (columns, surface.left..) |*stack, column| {
             if (stack.len == 0) continue;
             const y = surface.row -| (stack.len - 1);
             if (y > row) continue;
@@ -310,7 +310,7 @@ fn pileDestination(self: *const Leaves, surfaces: Surfaces, surface: Surface, st
             self.pileDepth(surface, x + 1)
         else
             depth;
-        const next = Pile.downhill(x, depth, left, right, max_step, .{ .random = self.random });
+        const next = pile.downhill(x, depth, left, right, max_step, .{ .random = self.random });
         if (next == x) return x;
         x = @intCast(next);
     }
@@ -320,7 +320,7 @@ pub fn draw(
     self: Leaves,
     surfaces: Surfaces,
     dim: bool,
-    terminal_color: *const Terminal.Color,
+    terminal_color: *const terminal.Color,
 ) !void {
     const win = surfaces.win;
     if (win.isEmpty()) return;
@@ -347,9 +347,9 @@ pub fn draw(
     for (1..surfaces.collision.len + 1) |i| {
         if (i > self.ledges.items.len) break;
         const surface = surfaces.get(i) orelse continue;
-        const pile = self.ledges.items[i - 1].items;
-        const width_cells = @min(surface.width, pile.len);
-        for (pile[0..width_cells], surface.left..) |stack, column| {
+        const columns = self.ledges.items[i - 1].items;
+        const width_cells = @min(surface.width, columns.len);
+        for (columns[0..width_cells], surface.left..) |stack, column| {
             if (stack.len == 0) continue;
             const x: u31 = @intCast(column);
             const visible = @min(stack.len, surfaces.room(surface, x));

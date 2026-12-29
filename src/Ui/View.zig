@@ -2,15 +2,15 @@ const std = @import("std");
 const Login = @import("../Login.zig");
 const Fields = Login.Fields;
 const Field = Fields.Field;
-const locale = @import("../Locale.zig");
-const Terminal = @import("../terminal.zig");
-const Rect = Terminal.Rect;
+const locale = @import("../locale.zig");
+const terminal = @import("../terminal.zig");
+const Rect = terminal.Rect;
 
 const View = @This();
 
 pub const Style = struct {
     prompt_mask: ?u21 = null,
-    error_fg: Terminal.Attributes.AttributeSet = .{},
+    error_fg: terminal.Attributes.AttributeSet = .{},
 };
 
 style: Style,
@@ -115,7 +115,7 @@ pub fn fieldAvailable(view: View, field: Field) bool {
 pub fn drawUsername(
     view: View,
     row: Rect,
-    attrs: Terminal.Attributes,
+    attrs: terminal.Attributes,
     arrows: bool,
     focused: bool,
 ) !bool {
@@ -130,13 +130,13 @@ pub fn drawUsername(
 fn drawPicker(
     row: Rect,
     text: []const u8,
-    attrs: Terminal.Attributes,
+    attrs: terminal.Attributes,
     focused: bool,
     arrows: bool,
 ) !void {
     var style = attrs;
     if (focused) style.fg = style.fg.addStyle(.bold);
-    try Terminal.drawListLine(row, text, style, .{
+    try terminal.drawListLine(row, text, style, .{
         .show_prev = arrows,
         .show_next = arrows,
     });
@@ -147,7 +147,7 @@ pub fn drawField(
     view: View,
     field: Field,
     row: Rect,
-    attrs: Terminal.Attributes,
+    attrs: terminal.Attributes,
 ) !void {
     if (view.hide_fields) return;
     const fields = view.fields;
@@ -173,7 +173,7 @@ pub fn drawField(
             try drawPicker(row, session.text(), attrs, focused, fields.sessions.hasNext());
         },
         .info_line => if (view.notice) |text|
-            try Terminal.drawListLine(row, text, attrs, .{ .alignment = .center })
+            try terminal.drawListLine(row, text, attrs, .{ .alignment = .center })
         else
             try fields.info_line.draw(row, attrs, focused, view.style.error_fg),
     }

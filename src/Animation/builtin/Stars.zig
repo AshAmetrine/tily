@@ -1,6 +1,6 @@
 const std = @import("std");
-const Terminal = @import("../../terminal.zig");
-const Rect = Terminal.Rect;
+const terminal = @import("../../terminal.zig");
+const Rect = terminal.Rect;
 
 const Stars = @This();
 

@@ -1,5 +1,5 @@
 const std = @import("std");
-const Layer = @import("../Layer.zig");
+const layer = @import("../layers.zig");
 const Rect = @import("../terminal.zig").Rect;
 const Fields = @import("../Login.zig").Fields;
 const Ui = @import("../Ui.zig");
@@ -18,7 +18,7 @@ pub const Entry = struct {
 
 entries: std.ArrayList(Entry) = .empty,
 collisions: std.ArrayList(Rect) = .empty,
-layers: Layer.Set = .empty,
+layers: layer.Set = .empty,
 fields: Fields.FieldList = .{},
 animated: bool = false,
 refresh_interval_ms: ?u32 = null,
@@ -52,8 +52,8 @@ pub fn append(
     if (entry.component.refresh_interval_ms) |ms| {
         self.refresh_interval_ms = @min(self.refresh_interval_ms orelse ms, ms);
     }
-    self.layers.set(Layer.scene);
-    self.layers.set(Layer.foreground);
+    self.layers.set(layer.scene);
+    self.layers.set(layer.foreground);
     self.layers.set(entry.component.layer);
     if (entry.layout.collision) try self.collisions.append(allocator, entry.layout.bounds);
     if (view.autologin != null) return;

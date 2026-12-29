@@ -1,9 +1,9 @@
 const std = @import("std");
 const tb = @import("termbox2");
 const ipc = @import("zgsld").ipc;
-const locale = @import("../Locale.zig");
-const Terminal = @import("../terminal.zig");
-const Rect = Terminal.Rect;
+const locale = @import("../locale.zig");
+const terminal = @import("../terminal.zig");
+const Rect = terminal.Rect;
 const Fields = @import("../Login.zig").Fields;
 const Session = Fields.Session;
 const Layout = @import("Layout.zig");
@@ -12,7 +12,7 @@ const View = @import("View.zig");
 const LoginBox = @This();
 
 options: LayoutOptions = .{},
-bg: Terminal.Attributes.AttributeSet = .{},
+bg: terminal.Attributes.AttributeSet = .{},
 border: Rect.BorderOpts = .{},
 
 pub const LayoutOptions = struct {
@@ -101,10 +101,10 @@ fn fieldColumns(
     const max_x = width -| 2;
     const gutter = @min(2, max_x);
     const limit = max_x -| gutter -| 1;
-    var label_width = (try Terminal.clipLine(user_label, limit)).width;
+    var label_width = (try terminal.clipLine(user_label, limit)).width;
     if (has_session) {
         for (std.enums.values(ipc.DesktopSession.Kind)) |kind| {
-            const kind_width = (try Terminal.clipLine(Session.kindLabel(kind), limit)).width;
+            const kind_width = (try terminal.clipLine(Session.kindLabel(kind), limit)).width;
             label_width = @max(label_width, kind_width);
         }
     }
@@ -124,7 +124,7 @@ pub fn drawBackground(self: *const LoginBox, win: Rect) !void {
 
 fn drawBorderTitle(self: *const LoginBox, win: Rect, row: u31, title: []const u8) !void {
     // Leave room for both corners and a space on either side of the title.
-    const clipped = try Terminal.clipLine(title, win.width -| 4);
+    const clipped = try terminal.clipLine(title, win.width -| 4);
     if (clipped.width == 0) return;
 
     const attrs = self.border.attrs;
@@ -138,10 +138,10 @@ fn drawLabel(
     y: u31,
     label: []const u8,
     width: u31,
-    attrs: Terminal.Attributes,
+    attrs: terminal.Attributes,
 ) !void {
     if (width == 0 or label.len == 0) return;
-    const clipped = try Terminal.clipLine(label, width);
+    const clipped = try terminal.clipLine(label, width);
     try content.write(0, y, attrs, clipped.text);
 }
 
@@ -181,7 +181,7 @@ pub fn drawContent(self: *const LoginBox, view: View, win: Rect) !void {
     if (view.hide_fields) return tb.hideCursor();
     const inputs = view.fields;
     const interior = win.inset(1);
-    const attrs: Terminal.Attributes = .{ .bg = self.bg };
+    const attrs: terminal.Attributes = .{ .bg = self.bg };
 
     const fields = self.fieldLayout(interior, inputs.sessions.current() != null);
     const content = fields.content;
@@ -192,10 +192,10 @@ pub fn drawContent(self: *const LoginBox, view: View, win: Rect) !void {
         const hint_y = @min(countdown_y + gap, content.height - 1);
         if (countdown_y < hint_y) {
             const row = try content.row(0, countdown_y);
-            try Terminal.drawListLine(row, countdown.message, attrs, .{ .alignment = .center });
+            try terminal.drawListLine(row, countdown.message, attrs, .{ .alignment = .center });
         }
         const row = try content.row(0, hint_y);
-        try Terminal.drawListLine(row, countdown.cancel_hint, attrs, .{ .alignment = .center });
+        try terminal.drawListLine(row, countdown.cancel_hint, attrs, .{ .alignment = .center });
         return tb.hideCursor();
     }
     if (view.notice != null or inputs.prompt == null or content.height > 1) {
@@ -239,10 +239,10 @@ fn drawResponse(
     content: Rect,
     y: u31,
     value_x: u31,
-    attrs: Terminal.Attributes,
+    attrs: terminal.Attributes,
 ) !void {
     // Leave room for a gap, a response character, and the cursor.
-    const label = try Terminal.clipLine(view.fields.prompt.?.label(), content.width -| 3);
+    const label = try terminal.clipLine(view.fields.prompt.?.label(), content.width -| 3);
     if (label.text.len != 0) try content.write(0, y, attrs, label.text);
     const x = @max(value_x, label.width + @as(u31, @intFromBool(label.width != 0)));
     const row = try content.row(x, y);

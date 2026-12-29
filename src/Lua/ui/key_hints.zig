@@ -1,14 +1,14 @@
 const std = @import("std");
 const zlua = @import("zlua");
-const Terminal = @import("../../terminal.zig");
+const terminal = @import("../../terminal.zig");
 const Greeter = @import("../../Greeter.zig");
 const Scope = @import("../Scope.zig");
-const Keymap = @import("../keymap.zig");
+const keymap = @import("../keymap.zig");
 const canvas = @import("canvas.zig");
 const pushValue = @import("../stack.zig").pushValue;
 
 const Lua = zlua.Lua;
-const Rect = Terminal.Rect;
+const Rect = terminal.Rect;
 const name = "tily.ui.builtin.key_hints";
 
 pub const scope: Scope = .{
@@ -58,22 +58,22 @@ fn drawForeground(lua: *Lua, greeter: *Greeter) i32 {
     return 0;
 }
 
-pub fn drawHints(keymaps: *const Keymap.State, row: Rect, render: bool) !bool {
+pub fn drawHints(keymaps: *const keymap.State, row: Rect, render: bool) !bool {
     if (row.height == 0) return false;
 
     var x: u31 = 0;
-    for (std.enums.values(Keymap.Key)) |id| {
+    for (std.enums.values(keymap.Key)) |id| {
         const binding = keymaps.global.get(id) orelse continue;
         const desc = binding.desc orelse continue;
         const key = @tagName(id);
         const gap: u31 = if (x == 0) 0 else 2;
         const prefix = gap + @as(u31, @intCast(key.len)) + 1;
         if (prefix >= row.width - x) continue;
-        const line = Terminal.clipLine(desc, row.width - x - prefix) catch continue;
+        const line = terminal.clipLine(desc, row.width - x - prefix) catch continue;
         if (line.width == 0 or line.text.len != desc.len) continue;
         if (!render) return true;
 
-        const attrs: Terminal.Attributes = .{};
+        const attrs: terminal.Attributes = .{};
         if (gap != 0) try row.write(x, 0, attrs, "  ");
         x += gap;
         try row.write(x, 0, attrs, key);

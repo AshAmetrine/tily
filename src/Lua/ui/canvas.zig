@@ -5,8 +5,8 @@ const Greeter = @import("../../Greeter.zig");
 const Scope = @import("../Scope.zig");
 const stack = @import("../stack.zig");
 const Fields = @import("../../Login.zig").Fields;
-const Terminal = @import("../../terminal.zig");
-const Rect = Terminal.Rect;
+const terminal = @import("../../terminal.zig");
+const Rect = terminal.Rect;
 const Lua = zlua.Lua;
 const snapshot_attributes = "tily.ui.SnapshotAttributes";
 
@@ -23,7 +23,7 @@ pub const Pass = enum { draw_scene, draw_foreground, draw };
 pub const ResolvedLayout = @import("../../Ui.zig").Layout.Item;
 
 pub const Frame = struct {
-    terminal_color: *Terminal.Color,
+    terminal_color: *terminal.Color,
     layout: *const ResolvedLayout,
     pass: Pass = .draw,
     view: ?View = null,
@@ -127,7 +127,7 @@ fn xy(lua: *Lua, index: i32) u31 {
 
 fn glyph(lua: *Lua, index: i32) struct { ch: u21, cols: u31 } {
     const value = lua.checkString(index);
-    const ch = Terminal.decodeUtf8(value) orelse
+    const ch = terminal.decodeUtf8(value) orelse
         lua.raiseErrorStr("canvas glyph must be a UTF-8 character", .{});
     const cols = tb.wcwidth(ch.codepoint);
     if (ch.len != value.len or cols < 1) {
@@ -142,23 +142,23 @@ fn singleColumnGlyph(lua: *Lua, index: i32) !u21 {
     return cell.ch;
 }
 
-pub const Color = Terminal.Color.Color;
+pub const Color = terminal.Color.Color;
 
-fn colors(lua: *Lua, index: i32, terminal_color: *Terminal.Color) Terminal.Attributes {
+fn colors(lua: *Lua, index: i32, terminal_color: *terminal.Color) terminal.Attributes {
     switch (lua.typeOf(index)) {
         .none, .nil => return .{},
         .table => {},
-        .userdata => return lua.checkUserdata(Terminal.Attributes, index, snapshot_attributes).*,
+        .userdata => return lua.checkUserdata(terminal.Attributes, index, snapshot_attributes).*,
         else => lua.raiseErrorStr("canvas colors must be a table", .{}),
     }
-    var attrs: Terminal.Attributes = .{};
+    var attrs: terminal.Attributes = .{};
     inline for (.{ "fg", "bg" }) |name| {
         switch (stack.getRawField(lua, index, name)) {
             .nil => {},
             .string => {
                 const color = lua.toString(-1) catch unreachable;
                 if (std.mem.startsWith(u8, color, "#")) {
-                    const rgb = Terminal.Color.parseRgb(color) catch
+                    const rgb = terminal.Color.parseRgb(color) catch
                         lua.raiseErrorStr("canvas RGB color must be #RRGGBB", .{});
                     @field(attrs, name) = terminal_color.rgbColor(rgb);
                 } else {
@@ -224,7 +224,7 @@ pub fn snapshot(lua: *Lua, screen: Rect) i32 {
             lua.setField(-2, "width");
             _ = lua.pushString(bytes[0..len]);
             lua.setField(-2, "glyph");
-            lua.newUserdata(Terminal.Attributes).* = .{
+            lua.newUserdata(terminal.Attributes).* = .{
                 .fg = .initRaw(cell.fg),
                 .bg = .initRaw(cell.bg),
             };
@@ -264,7 +264,7 @@ fn blit(lua: *Lua, frame: *const Frame) !void {
     const count = lua.lenRaw(6);
     if (count > 255) return error.BlitPaletteTooLarge;
     if (std.mem.max(u8, pixels) > count) return error.InvalidBlitPaletteIndex;
-    const Cell = struct { ch: u21, attrs: Terminal.Attributes };
+    const Cell = struct { ch: u21, attrs: terminal.Attributes };
     var palette: [256]Cell = undefined;
     for (palette[1..][0..count], 1..) |*entry, index| {
         if (lua.getIndexRaw(6, @intCast(index)) != .table) return error.InvalidBlitPaletteEntry;
@@ -297,8 +297,8 @@ fn text(lua: *Lua, frame: *const Frame) !void {
     if (x >= bounds.width or y >= bounds.height) return;
     const attrs = colors(lua, 5, frame.terminal_color);
     const value = lua.checkString(4);
-    if (value.len >= Terminal.print_buffer_size) return error.NoSpaceLeft;
-    const line = try Terminal.clipLine(value, bounds.width - x);
+    if (value.len >= terminal.print_buffer_size) return error.NoSpaceLeft;
+    const line = try terminal.clipLine(value, bounds.width - x);
     try bounds.write(x, y, attrs, line.text);
 }
 

@@ -1,12 +1,12 @@
 const std = @import("std");
 const tb = @import("termbox2");
-const Terminal = @import("../../terminal.zig");
-const Rect = Terminal.Rect;
-const Depth = @import("../depth.zig");
+const terminal = @import("../../terminal.zig");
+const Rect = terminal.Rect;
+const depth = @import("../depth.zig");
 
 const Snow = @This();
 
-const units_per_cell = Depth.units_per_cell;
+const units_per_cell = depth.units_per_cell;
 const half_cell = units_per_cell / 2;
 const quarter_cell = units_per_cell / 4;
 const ledge_base_depth = 1;
@@ -50,9 +50,9 @@ const Ledge = struct {
 
     fn lower(self: Ledge) bool {
         var snow_remaining = false;
-        for (self.snow) |*depth| {
-            depth.* = @max(self.base_depth, depth.* -| half_cell);
-            snow_remaining = snow_remaining or depth.* > self.base_depth;
+        for (self.snow) |*snow_depth| {
+            snow_depth.* = @max(self.base_depth, snow_depth.* -| half_cell);
+            snow_remaining = snow_remaining or snow_depth.* > self.base_depth;
         }
         return snow_remaining;
     }
@@ -65,7 +65,7 @@ const Landing = struct {
 };
 
 allocator: std.mem.Allocator,
-ramp: Depth.Ramp = .half,
+ramp: depth.Ramp = .half,
 flakes: []Flake,
 ground: []u64 = &.{},
 // Piles follow collision rectangles by index and keep their clipped columns.
@@ -78,7 +78,7 @@ height: u31,
 
 pub const Options = struct {
     flake_count: usize = 150,
-    ramp: Depth.Ramp = .half,
+    ramp: depth.Ramp = .half,
     wind: f32 = 0.0,
 };
 
@@ -195,21 +195,21 @@ pub fn update(self: *Snow, win: Rect, collision: []const Rect) !void {
 }
 
 fn settle(pile: []u64, x: usize, max_depth: u64) bool {
-    var depth = pile[x] + 1;
+    var snow_depth = pile[x] + 1;
     // Compare both slopes before moving snow so neither side takes precedence.
-    const spread_left = x > 0 and depth -| pile[x - 1] >= units_per_cell;
-    const spread_right = x + 1 < pile.len and depth -| pile[x + 1] >= units_per_cell;
+    const spread_left = x > 0 and snow_depth -| pile[x - 1] >= units_per_cell;
+    const spread_right = x + 1 < pile.len and snow_depth -| pile[x + 1] >= units_per_cell;
 
     if (spread_left) {
         pile[x - 1] += quarter_cell;
-        depth -= quarter_cell;
+        snow_depth -= quarter_cell;
     }
     if (spread_right) {
         pile[x + 1] += quarter_cell;
-        depth -= quarter_cell;
+        snow_depth -= quarter_cell;
     }
-    pile[x] = @min(depth, max_depth);
-    return depth >= max_depth;
+    pile[x] = @min(snow_depth, max_depth);
+    return snow_depth >= max_depth;
 }
 
 pub fn draw(self: Snow, win: Rect) !void {
@@ -236,9 +236,9 @@ pub fn drawOverlay(self: *Snow, win: Rect, collision: []const Rect) !void {
 }
 
 fn drawLedge(self: Snow, win: Rect, ledge: Ledge) !void {
-    for (ledge.snow, 0..) |depth, column| {
+    for (ledge.snow, 0..) |snow_depth, column| {
         const x = ledge.x + @as(u31, @intCast(column));
-        try Depth.drawColumn(win, x, ledge.bottom, depth, .{ .ramp = self.ramp });
+        try depth.drawColumn(win, x, ledge.bottom, snow_depth, .{ .ramp = self.ramp });
     }
 }
 
@@ -251,9 +251,9 @@ pub fn resize(self: *Snow, win: Rect) !void {
     self.height = win.height;
 
     const max_depth = self.floorLedge().maxDepth();
-    for (self.ground) |*depth| {
-        depth.* = @min(depth.*, max_depth);
-        self.lowering = self.lowering or depth.* == max_depth;
+    for (self.ground) |*snow_depth| {
+        snow_depth.* = @min(snow_depth.*, max_depth);
+        self.lowering = self.lowering or snow_depth.* == max_depth;
     }
 
     const width: f32 = @floatFromInt(win.width);
@@ -284,7 +284,7 @@ fn resizeGround(self: *Snow, width: u31) !void {
         const old_width: u64 = old_ground.len;
         const new_width: u64 = width;
         // Put both sets of columns on a common grid to weight each overlap.
-        for (ground, 0..) |*depth, x| {
+        for (ground, 0..) |*snow_depth, x| {
             var start = @as(u64, x) * old_width;
             const end = start + old_width;
             var weighted_depth: u128 = 0;
@@ -294,7 +294,7 @@ fn resizeGround(self: *Snow, width: u31) !void {
                 weighted_depth += @as(u128, old_ground[old_x]) * (next - start);
                 start = next;
             }
-            depth.* = @intCast((weighted_depth + old_width / 2) / old_width);
+            snow_depth.* = @intCast((weighted_depth + old_width / 2) / old_width);
         }
     }
     self.allocator.free(old_ground);

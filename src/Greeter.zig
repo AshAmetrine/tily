@@ -4,7 +4,7 @@ const Lua = @import("Lua.zig");
 const Animation = @import("Animation.zig");
 const Config = @import("Config.zig");
 const Commands = @import("Commands.zig");
-const Terminal = @import("terminal.zig");
+const terminal = @import("terminal.zig");
 const Login = @import("Login.zig");
 const Ui = @import("Ui.zig");
 
@@ -13,7 +13,7 @@ pub const EventLoop = @import("Greeter/EventLoop.zig");
 
 lua: Lua,
 io: std.Io,
-terminal_color: Terminal.Color = .{},
+terminal_color: terminal.Color = .{},
 battery: Lua.system.battery.Cache,
 idle: Lua.idle.State = .{},
 timers: Lua.timer.State,

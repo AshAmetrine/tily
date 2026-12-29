@@ -1,6 +1,6 @@
 const std = @import("std");
 const tb = @import("termbox2");
-const Terminal = @import("terminal.zig");
+const terminal = @import("terminal.zig");
 
 const Input = @This();
 
@@ -16,7 +16,7 @@ pub fn insertAscii(self: *Input, allocator: std.mem.Allocator, codepoint: u21) !
 }
 
 pub fn insertCodepointBounded(self: *Input, codepoint: u21) void {
-    if (!Terminal.isPrintable(codepoint)) return;
+    if (!terminal.isPrintable(codepoint)) return;
     const len = std.unicode.utf8CodepointSequenceLength(codepoint) catch unreachable;
     const dest = self.input.addManyAtBounded(self.cursor, len) catch return;
     self.cursor += std.unicode.utf8Encode(codepoint, dest) catch unreachable;
@@ -114,7 +114,7 @@ fn layout(self: *Input, width: u31, encoding: Encoding) View {
     var cursor_x: u31 = 0;
     while (start != 0) {
         const prev = prevUtf8Boundary(text, start);
-        const ch = Terminal.decodeUtf8(text[prev..start]) orelse unreachable;
+        const ch = terminal.decodeUtf8(text[prev..start]) orelse unreachable;
         const cell_width = cellWidth(ch.codepoint);
         if (cell_width >= width - cursor_x) break;
         cursor_x += cell_width;
@@ -126,8 +126,8 @@ fn layout(self: *Input, width: u31, encoding: Encoding) View {
 
 pub fn draw(
     self: *Input,
-    row: Terminal.Rect,
-    attrs: Terminal.Attributes,
+    row: terminal.Rect,
+    attrs: terminal.Attributes,
     encoding: Encoding,
     focused: bool,
 ) !void {
@@ -146,8 +146,8 @@ pub fn draw(
 
 pub fn drawMasked(
     self: *const Input,
-    row: Terminal.Rect,
-    attrs: Terminal.Attributes,
+    row: terminal.Rect,
+    attrs: terminal.Attributes,
     mask: u21,
     focused: bool,
 ) !void {

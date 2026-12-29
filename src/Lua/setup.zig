@@ -3,7 +3,7 @@ const zlua = @import("zlua");
 const tb = @import("termbox2");
 const SessionInfo = @import("zgsld").ipc.SessionInfo;
 const Config = @import("../Config.zig");
-const Terminal = @import("../terminal.zig");
+const terminal = @import("../terminal.zig");
 const Scope = @import("Scope.zig");
 const stack = @import("stack.zig");
 const Greeter = @import("../Greeter.zig");
@@ -146,7 +146,7 @@ pub fn readValue(
 }
 
 fn singleCell(string: []const u8) ?u21 {
-    const ch = Terminal.decodeUtf8(string) orelse return null;
+    const ch = terminal.decodeUtf8(string) orelse return null;
     if (ch.len != string.len or tb.wcwidth(ch.codepoint) != 1) return null;
     return ch.codepoint;
 }
@@ -179,7 +179,7 @@ fn readModeColor(lua: *Lua, index: i32, comptime path: []const u8) Config.ModeCo
     while (lua.next(palette)) : (lua.pop(1)) {
         const key = readInteger(u8, lua, -2, path ++ ".truecolor palette index");
         const rgb = readString(lua, -1, path ++ ".truecolor palette value");
-        colors[key] = Terminal.Color.parseRgb(rgb) catch
+        colors[key] = terminal.Color.parseRgb(rgb) catch
             lua.raiseErrorStr(path ++ ": expected a palette value of the form #RRGGBB", .{});
     }
     lua.pop(1);

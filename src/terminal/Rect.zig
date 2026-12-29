@@ -1,8 +1,8 @@
 const std = @import("std");
 const tb = @import("termbox2");
 
-const Terminal = @import("../terminal.zig");
-const Attributes = Terminal.Attributes;
+const terminal = @import("../terminal.zig");
+const Attributes = terminal.Attributes;
 
 const Rect = @This();
 
@@ -112,9 +112,9 @@ pub fn setCursor(self: Rect, x: u31, y: u31) !void {
 pub fn print(self: Rect, x: u31, y: u31, a: Attributes, comptime fmt: []const u8, args: anytype) !void {
     if (x >= self.width or y >= self.height) return error.OutOfBounds;
 
-    var buf: [Terminal.print_buffer_size]u8 = undefined;
+    var buf: [terminal.print_buffer_size]u8 = undefined;
     const text = try std.mem.printSentinel(&buf, fmt, args, 0);
-    const line = try Terminal.clipLine(text, self.width - x);
+    const line = try terminal.clipLine(text, self.width - x);
     buf[line.text.len] = 0;
     _ = try tb.print(self.x + x, self.y + y, a, buf[0..line.text.len :0]);
 }
@@ -122,9 +122,9 @@ pub fn print(self: Rect, x: u31, y: u31, a: Attributes, comptime fmt: []const u8
 /// Writes a UTF-8 line. The caller ensures it fits in the remaining columns.
 pub fn write(self: Rect, x: u31, y: u31, a: Attributes, text: []const u8) !void {
     if (x >= self.width or y >= self.height) return error.OutOfBounds;
-    if (text.len >= Terminal.print_buffer_size) return error.NoSpaceLeft;
+    if (text.len >= terminal.print_buffer_size) return error.NoSpaceLeft;
 
-    var buf: [Terminal.print_buffer_size]u8 = undefined;
+    var buf: [terminal.print_buffer_size]u8 = undefined;
     @memcpy(buf[0..text.len], text);
     buf[text.len] = 0;
     _ = try tb.print(self.x + x, self.y + y, a, buf[0..text.len :0]);

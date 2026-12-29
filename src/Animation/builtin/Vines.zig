@@ -1,9 +1,9 @@
 const std = @import("std");
-const Terminal = @import("../../terminal.zig");
-const Rect = Terminal.Rect;
+const terminal = @import("../../terminal.zig");
+const Rect = terminal.Rect;
 const Surfaces = @import("../Surfaces.zig");
 const Surface = Surfaces.Surface;
-const Pile = @import("../pile.zig");
+const pile = @import("../pile.zig");
 
 const Vines = @This();
 const Point = struct { x: u31, y: u31 };
@@ -124,7 +124,7 @@ piles: std.ArrayList(std.ArrayList(Stack)) = .empty,
 landing_delay: u8 = 0,
 
 pub fn deinit(self: *Vines, allocator: std.mem.Allocator) void {
-    for (self.piles.items) |*pile| pile.deinit(allocator);
+    for (self.piles.items) |*columns| columns.deinit(allocator);
     self.piles.deinit(allocator);
 }
 
@@ -139,9 +139,9 @@ pub fn update(
     // Keep clipped columns so shrinking the terminal does not erase piles.
     const count = surfaces.collision.len + 1;
     try self.piles.appendNTimes(allocator, .empty, count -| self.piles.items.len);
-    for (self.piles.items[0..count], 0..) |*pile, i| {
+    for (self.piles.items[0..count], 0..) |*columns, i| {
         const surface = surfaces.get(i) orelse continue;
-        try pile.appendNTimes(allocator, .{}, surface.width -| pile.items.len);
+        try columns.appendNTimes(allocator, .{}, surface.width -| columns.items.len);
     }
     self.landing_delay -|= 1;
     self.updateFragments(surfaces);
@@ -344,10 +344,10 @@ fn updateFragments(self: *Vines, surfaces: Surfaces) void {
         const x = grid(fall.x + offset, win.width);
         const surface = surfaces.below(x, old_y);
         const limit = @min(fragment_stack_limit, surfaces.room(surface, x));
-        const pile = self.piles.items[surface.index].items;
-        const stack = &pile[x - surface.left];
+        const columns = self.piles.items[surface.index].items;
+        const stack = &columns[x - surface.left];
         if (y >= surface.row - @min(stack.len, limit -| 1)) {
-            const next = downhill(surfaces, surface, pile, x, fall.drift);
+            const next = downhill(surfaces, surface, columns, x, fall.drift);
             if (next != x) {
                 // Leave the fragment airborne until it reaches the lower surface.
                 fall.x = relative(next, win.width);
@@ -366,35 +366,35 @@ fn updateFragments(self: *Vines, surfaces: Surfaces) void {
     }
 }
 
-fn downhill(surfaces: Surfaces, surface: Surface, pile: []const Stack, x: u31, drift: i2) u31 {
+fn downhill(surfaces: Surfaces, surface: Surface, columns: []const Stack, x: u31, drift: i2) u31 {
     const column = x - surface.left;
-    const height = pile[column].len;
+    const height = columns[column].len;
     const left = if (column > 0 and surfaces.room(surface, x - 1) > 0)
-        pile[column - 1].len
+        columns[column - 1].len
     else
         height;
     const right = if (column + 1 < surface.width and surfaces.room(surface, x + 1) > 0)
-        pile[column + 1].len
+        columns[column + 1].len
     else
         height;
-    return @intCast(Pile.downhill(x, height, left, right, 1, .{ .prefer_left = drift < 0 }));
+    return @intCast(pile.downhill(x, height, left, right, 1, .{ .prefer_left = drift < 0 }));
 }
 
 const Colors = struct {
-    stem: Terminal.Attributes,
-    dry: Terminal.Attributes,
-    flowers: [3]Terminal.Attributes,
+    stem: terminal.Attributes,
+    dry: terminal.Attributes,
+    flowers: [3]terminal.Attributes,
 };
 
 pub fn draw(
     self: *const Vines,
     surfaces: Surfaces,
     dim: bool,
-    terminal_color: *const Terminal.Color,
+    terminal_color: *const terminal.Color,
 ) !void {
     const win = surfaces.win;
     if (win.isEmpty()) return;
-    const seed_attrs: Terminal.Attributes = .{ .fg = terminal_color.namedColor(.white, .{}) };
+    const seed_attrs: terminal.Attributes = .{ .fg = terminal_color.namedColor(.white, .{}) };
     const colors: Colors = .{
         .stem = .{ .fg = terminal_color.namedColor(.green, .{}) },
         .dry = .{ .fg = terminal_color.namedColor(.yellow, .{ .dim = dim }) },
@@ -416,9 +416,9 @@ pub fn draw(
     for (0..surfaces.collision.len + 1) |i| {
         const surface = surfaces.get(i) orelse continue;
         if (i >= self.piles.items.len) break;
-        const pile = self.piles.items[i].items;
-        const width = @min(surface.width, pile.len);
-        for (pile[0..width], surface.left..) |stack, column| {
+        const columns = self.piles.items[i].items;
+        const width = @min(surface.width, columns.len);
+        for (columns[0..width], surface.left..) |stack, column| {
             const x: u31 = @intCast(column);
             const visible = @min(stack.len, surfaces.room(surface, x));
             for (stack.glyphs[0..visible], 0..) |glyph, layer| {
@@ -495,9 +495,9 @@ fn landingPoint(self: *const Vines, surfaces: Surfaces, root: Root) ?Point {
     const surface = surfaces.get(root.surface) orelse return null;
     const x = root.screenX(surface);
     if (root.surface >= self.piles.items.len) return null;
-    const pile = self.piles.items[root.surface].items;
+    const columns = self.piles.items[root.surface].items;
     const column = x - surface.left;
-    const stack = if (column < pile.len) pile[column].len else 0;
+    const stack = if (column < columns.len) columns[column].len else 0;
     if (stack >= surfaces.room(surface, x)) return null;
     return .{ .x = x, .y = surface.row - stack };
 }

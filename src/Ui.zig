@@ -3,7 +3,7 @@ const zlua = @import("zlua");
 const time = @import("time.zig");
 const Login = @import("Login.zig");
 const Fields = Login.Fields;
-const Layer = @import("Layer.zig");
+const layers = @import("layers.zig");
 const Rect = @import("terminal.zig").Rect;
 const Lua = @import("Lua.zig");
 const canvas = Lua.ui.canvas;
@@ -18,7 +18,7 @@ pub const LoginBox = @import("Ui/LoginBox.zig");
 
 pub const Component = struct {
     kind: union(enum) { login_box, key_hints, script: Lua.ui.Component },
-    layer: u8 = Layer.foreground,
+    layer: u8 = layers.foreground,
     refresh_interval_ms: ?u32 = null,
 };
 
@@ -278,16 +278,16 @@ pub fn draw(
         const layout = &entry.layout;
         switch (component.kind) {
             .login_box => {
-                if (layer == Layer.scene) {
+                if (layer == layers.scene) {
                     try self.login_box.drawScene(layout.bounds);
                 }
-                if (layer == Layer.foreground) {
+                if (layer == layers.foreground) {
                     try self.login_box.drawForeground(view, layout.bounds, label);
                 }
                 continue;
             },
             .key_hints => {
-                if (layer == Layer.foreground) {
+                if (layer == layers.foreground) {
                     _ = try key_hints.drawHints(keymaps, layout.bounds, true);
                 }
                 continue;
@@ -296,8 +296,8 @@ pub fn draw(
         }
         for (std.enums.values(canvas.Pass)) |pass| {
             const pass_layer = switch (pass) {
-                .draw_scene => Layer.scene,
-                .draw_foreground => Layer.foreground,
+                .draw_scene => layers.scene,
+                .draw_foreground => layers.foreground,
                 .draw => component.layer,
             };
             if (layer != pass_layer) continue;

@@ -4,7 +4,7 @@ const Phase = @import("../Lua.zig").Phase;
 const Rect = @import("../terminal.zig").Rect;
 const Animation = @import("../Animation.zig");
 const Keymaps = @import("keymap.zig").State;
-const Layer = @import("../Layer.zig");
+const layers = @import("../layers.zig");
 const time = @import("../time.zig");
 const Scope = @import("Scope.zig");
 const Greeter = @import("../Greeter.zig");
@@ -162,7 +162,7 @@ pub const scope: Scope = .{
 const Member = struct {
     handle: *Handle,
     kind: union(enum) { native: Animation.Type, custom: Callbacks },
-    layer: u8 = Layer.animation,
+    layer: u8 = layers.animation,
     overlay_layer: ?u8 = null,
 };
 
@@ -225,7 +225,7 @@ pub const State = struct {
     io: std.Io,
     names: std.array_hash_map.String(*Handle) = .empty,
     selected: ?*Handle = null,
-    layers: Layer.Set = .empty,
+    layers: layers.Set = .empty,
     keyboard_focus: ?Focus = null,
     started_ms: i64 = 0,
     paused_at_ms: ?i64 = null,
@@ -245,7 +245,7 @@ pub const State = struct {
             const member: Member = .{
                 .handle = handle,
                 .kind = .{ .native = mode },
-                .overlay_layer = if (mode == .snow) Layer.overlay else null,
+                .overlay_layer = if (mode == .snow) layers.overlay else null,
             };
             self.store(lua, handle, @tagName(mode), .{ .single = member }, null);
             lua.pop(1);
@@ -509,7 +509,7 @@ fn registerDefinition(
     const member: Member = .{
         .handle = handle,
         .kind = .{ .custom = callbacks },
-        .overlay_layer = if (callbacks.draw_overlay != null) Layer.overlay else null,
+        .overlay_layer = if (callbacks.draw_overlay != null) layers.overlay else null,
     };
     state.store(lua, handle, owned_name, .{ .single = member }, mode);
 }

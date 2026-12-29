@@ -5,11 +5,11 @@ const clap = @import("clap");
 const toml = @import("toml");
 const tb = @import("termbox2");
 const time = @import("time.zig");
-const Terminal = @import("terminal.zig");
-const Rect = Terminal.Rect;
+const terminal = @import("terminal.zig");
+const Rect = terminal.Rect;
 const Greeter = @import("Greeter.zig");
 const Animation = @import("Animation.zig");
-const locale = @import("Locale.zig");
+const locale = @import("locale.zig");
 const Login = @import("Login.zig");
 const Fields = Login.Fields;
 const LoginState = @import("LoginState.zig");
@@ -170,7 +170,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
     const prefix = std.Io.Dir.path.dirname(bin_buffer[0..bin_len]) orelse
         return error.InvalidInstallPath;
     const config = try greeter.loadConfig(arena, prefix, res.args.config, validate);
-    greeter.terminal_color = Terminal.Color.init(&config.mode_color) catch |err| {
+    greeter.terminal_color = terminal.Color.init(&config.mode_color) catch |err| {
         std.log.err("tily.setup.mode_color: truecolor requires -Dtruecolor-support=true", .{});
         return err;
     };
