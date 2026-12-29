@@ -179,7 +179,10 @@ fn handleEvent(self: *EventLoop, event: tb.Event) !void {
         ui.invalidate(.layout);
         return;
     }
-    if (was_hidden and !ui.hidden) return;
+    if (was_hidden and !ui.hidden) {
+        greeter.keymaps.resetPrefix();
+        return;
+    }
 
     try ui.prepareInput(login, &greeter.keymaps, self.anim.win);
     switch (greeter.dispatchKey(key, self.anim)) {
