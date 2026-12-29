@@ -1,6 +1,6 @@
 .{
     .name = .tily,
-    .version = "0.2.0",
+    .version = "0.2.1",
     .fingerprint = 0x628ef54bcc2001aa,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{

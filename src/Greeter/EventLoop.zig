@@ -109,7 +109,12 @@ fn poll(self: *EventLoop) !void {
     if (self.vt_active) Idle.poll(greeter, self.anim, now_ms);
 }
 
+fn shouldRender(self: *const EventLoop) bool {
+    return self.login.state != .starting or self.greeter.hooks.session_hook == null;
+}
+
 fn render(self: *EventLoop, failure_pending: bool) !void {
+    if (!self.shouldRender()) return;
     // Failure hooks can snapshot the back buffer even on an inactive VT.
     if (!self.vt_active and !failure_pending) return;
     const greeter = self.greeter;
@@ -147,7 +152,7 @@ fn waitTimeout(self: *const EventLoop) u31 {
     const now_ms = time.nowMs(greeter.io);
     var deadline = self.next_poll_ms;
     if (self.vt_active) {
-        if (!self.anim.win.isEmpty()) {
+        if (self.shouldRender() and !self.anim.win.isEmpty()) {
             if (self.renderer.pollAt(&greeter.ui, greeter.needsTick(), now_ms)) |ms| {
                 deadline = @min(deadline, ms);
             }
