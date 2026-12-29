@@ -51,6 +51,12 @@ pub const scope: Scope = .{
                 "Pass ``nil`` to restore the built-in interface.",
         },
         .{
+            .name = "collisions",
+            .callback = .withGreeter(collisions),
+            .signature = .{ .function = .{ .returns = &.{"Rect[]"} } },
+            .doc = "Returns the collision rectangles in layout order.",
+        },
+        .{
             .name = "refresh_layout",
             .callback = .withGreeter(refreshLayout),
             .signature = .{ .function = .{} },
@@ -473,6 +479,11 @@ fn set(lua: *Lua, greeter: *Greeter) i32 {
     }
     state.set(Interface.finish(lua, greeter.lua.state, components), .replace);
     return 0;
+}
+
+fn collisions(lua: *Lua, greeter: *Greeter) i32 {
+    stack.pushValue(lua, greeter.ui.collisions());
+    return 1;
 }
 
 fn refreshLayout(lua: *Lua, greeter: *Greeter) i32 {
