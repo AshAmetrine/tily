@@ -1,7 +1,7 @@
 const std = @import("std");
-const locale = @import("locale.zig");
+const locale = @import("../locale.zig");
 const ListCursor = @import("list_cursor.zig").ListCursor;
-const terminal = @import("terminal.zig");
+const terminal = @import("../terminal.zig");
 const Rect = terminal.Rect;
 
 const InfoLine = @This();

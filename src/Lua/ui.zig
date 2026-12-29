@@ -1,6 +1,5 @@
 const std = @import("std");
 const time = @import("../time.zig");
-const layers = @import("../layers.zig");
 const zlua = @import("zlua");
 const Config = @import("../Config.zig");
 const Phase = @import("../Lua.zig").Phase;
@@ -403,10 +402,10 @@ fn requireMutable(lua: *Lua, phase: Phase, comptime name: []const u8) void {
 fn add(lua: *Lua, greeter: *Greeter) i32 {
     requireMutable(lua, greeter.lua.phase, "tily.ui.add");
     const layer = switch (lua.typeOf(2)) {
-        .none, .nil => layers.foreground,
+        .none, .nil => Ui.layers.foreground,
         .table => blk: {
             _ = stack.getRawField(lua, 2, "layer");
-            const layer = canvas.readLayer(lua, -1, layers.foreground) catch
+            const layer = canvas.readLayer(lua, -1, Ui.layers.foreground) catch
                 lua.raiseErrorStr("tily.ui.add: layer must be an integer from 0 to 255", .{});
             lua.pop(1);
             break :blk layer;

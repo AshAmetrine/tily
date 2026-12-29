@@ -1,7 +1,7 @@
 const zlua = @import("zlua");
 const Scope = @import("../Scope.zig");
 const Greeter = @import("../../Greeter.zig");
-const Input = @import("../../Input.zig");
+const Input = @import("../../Login.zig").Input;
 
 pub const scope: Scope = .{
     .exports = &.{

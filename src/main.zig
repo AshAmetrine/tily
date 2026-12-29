@@ -12,7 +12,6 @@ const Animation = @import("Animation.zig");
 const locale = @import("locale.zig");
 const Login = @import("Login.zig");
 const Fields = Login.Fields;
-const LoginState = @import("LoginState.zig");
 const GreeterConfig = @import("Config.zig");
 
 pub fn main(init: std.process.Init) !void {
@@ -218,14 +217,14 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
     const state_dir = if (preview)
         null
     else
-        std.Io.Dir.openDirAbsolute(init.io, LoginState.directory, .{}) catch |err| blk: {
-            std.log.warn("Unable to open '{s}' ({t})", .{ LoginState.directory, err });
+        std.Io.Dir.openDirAbsolute(init.io, Login.Cache.directory, .{}) catch |err| blk: {
+            std.log.warn("Unable to open '{s}' ({t})", .{ Login.Cache.directory, err });
             break :blk null;
         };
     defer if (state_dir) |dir| dir.close(init.io);
 
-    const remembered: LoginState = if (state_dir) |dir|
-        LoginState.load(dir, init.io, arena) catch |err| blk: {
+    const cache: Login.Cache = if (state_dir) |dir|
+        Login.Cache.load(dir, init.io, arena) catch |err| blk: {
             std.log.warn("Unable to load login state ({t})", .{err});
             break :blk .{};
         }
@@ -265,7 +264,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
         .default_session = res.args.@"default-session",
     });
     defer fields.deinit();
-    fields.remembered = remembered;
+    fields.cache = cache;
     if (config.info_line.initial_message) |message| {
         try fields.info_line.append(init.gpa, .{
             .err = false,

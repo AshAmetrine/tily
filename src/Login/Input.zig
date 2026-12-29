@@ -1,6 +1,6 @@
 const std = @import("std");
 const tb = @import("termbox2");
-const terminal = @import("terminal.zig");
+const terminal = @import("../terminal.zig");
 
 const Input = @This();
 

@@ -1,6 +1,5 @@
 const std = @import("std");
 const zlua = @import("zlua");
-const Commands = @import("../Commands.zig");
 const Greeter = @import("../Greeter.zig");
 const Scope = @import("Scope.zig");
 const stack = @import("stack.zig");
@@ -31,7 +30,7 @@ fn spawn(lua: *Lua, greeter: *Greeter) i32 {
     return 0;
 }
 
-fn spawnCommand(lua: *Lua, commands: *Commands) !void {
+fn spawnCommand(lua: *Lua, commands: *Greeter.Commands) !void {
     if (lua.typeOf(1) != .table) return error.InvalidArgv;
     const len = lua.lenRaw(1);
     if (len == 0) return error.InvalidArgv;

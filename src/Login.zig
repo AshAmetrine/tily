@@ -3,7 +3,9 @@ const tb = @import("termbox2");
 const Key = tb.Event.Key;
 const ipc = @import("zgsld").ipc;
 const locale = @import("locale.zig");
+pub const Cache = @import("Login/Cache.zig");
 pub const Fields = @import("Login/Fields.zig");
+pub const Input = @import("Login/Input.zig");
 const terminal = @import("terminal.zig");
 
 const Login = @This();

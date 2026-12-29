@@ -1,10 +1,10 @@
 const std = @import("std");
-const time = @import("time.zig");
-const Config = @import("Config.zig");
+const time = @import("../time.zig");
+const Config = @import("../Config.zig");
 const tb = @import("termbox2");
-const Animation = @import("Animation.zig");
-const Ui = @import("Ui.zig");
-const Greeter = @import("Greeter.zig");
+const Animation = @import("../Animation.zig");
+const Ui = @import("../Ui.zig");
+const Greeter = @import("../Greeter.zig");
 const Renderer = @This();
 
 tick_ms: i64,

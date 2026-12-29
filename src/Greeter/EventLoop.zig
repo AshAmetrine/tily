@@ -4,8 +4,7 @@ const zgsld = @import("zgsld");
 const time = @import("../time.zig");
 const Animation = @import("../Animation.zig");
 const Login = @import("../Login.zig");
-const Renderer = @import("../Renderer.zig");
-const LoginState = @import("../LoginState.zig");
+const Renderer = @import("Renderer.zig");
 const Greeter = @import("../Greeter.zig");
 const Lua = @import("../Lua.zig");
 const Hooks = Lua.login.State;
@@ -43,7 +42,7 @@ pub fn run(self: *EventLoop) !void {
                 if (!Hooks.authenticate(greeter, self.anim)) try login.startSession();
             },
             .accepted => |selection| {
-                if (selection) |ids| self.saveLoginState(ids.user, ids.session);
+                if (selection) |ids| self.saveSelection(ids.user, ids.session);
                 return;
             },
         }
@@ -66,10 +65,10 @@ pub fn run(self: *EventLoop) !void {
     }
 }
 
-fn saveLoginState(self: *EventLoop, user: []const u8, session: []const u8) void {
+fn saveSelection(self: *EventLoop, user: []const u8, session: []const u8) void {
     const dir = self.state_dir orelse return;
     const login = self.login;
-    LoginState.save(dir, login.io, login.allocator, user, session) catch |err| {
+    Login.Cache.save(dir, login.io, login.allocator, user, session) catch |err| {
         std.log.warn("Unable to save login state ({t})", .{err});
     };
 }

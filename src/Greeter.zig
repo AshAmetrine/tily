@@ -3,12 +3,12 @@ const tb = @import("termbox2");
 const Lua = @import("Lua.zig");
 const Animation = @import("Animation.zig");
 const Config = @import("Config.zig");
-const Commands = @import("Commands.zig");
 const terminal = @import("terminal.zig");
 const Login = @import("Login.zig");
 const Ui = @import("Ui.zig");
 
 const Greeter = @This();
+pub const Commands = @import("Greeter/Commands.zig");
 pub const EventLoop = @import("Greeter/EventLoop.zig");
 
 lua: Lua,

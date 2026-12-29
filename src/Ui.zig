@@ -3,7 +3,6 @@ const zlua = @import("zlua");
 const time = @import("time.zig");
 const Login = @import("Login.zig");
 const Fields = Login.Fields;
-const layers = @import("layers.zig");
 const Rect = @import("terminal.zig").Rect;
 const Lua = @import("Lua.zig");
 const canvas = Lua.ui.canvas;
@@ -15,6 +14,7 @@ const Ui = @This();
 pub const Layout = @import("Ui/Layout.zig");
 pub const View = @import("Ui/View.zig");
 pub const LoginBox = @import("Ui/LoginBox.zig");
+pub const layers = @import("Ui/layers.zig");
 
 pub const Component = struct {
     kind: union(enum) { login_box, key_hints, script: Lua.ui.Component },

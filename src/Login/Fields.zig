@@ -3,11 +3,11 @@ const tb = @import("termbox2");
 const ipc = @import("zgsld").ipc;
 const Key = tb.Event.Key;
 const Config = @import("../Config.zig");
-const LoginState = @import("../LoginState.zig");
+const Login = @import("../Login.zig");
 const locale = @import("../locale.zig");
-const InfoLine = @import("../InfoLine.zig");
-const Input = @import("../Input.zig");
-const ListCursor = @import("../list_cursor.zig").ListCursor;
+const InfoLine = @import("InfoLine.zig");
+const Input = Login.Input;
+const ListCursor = @import("list_cursor.zig").ListCursor;
 
 const Fields = @This();
 
@@ -18,7 +18,7 @@ opts: Options,
 info_line: InfoLine = .{},
 sessions: ListCursor(Session) = .{ .wrap = true },
 users: ListCursor(UserChoice) = .{ .wrap = true },
-remembered: LoginState = .{},
+cache: Login.Cache = .{},
 session_overridden: bool = false,
 username: Input = .{},
 prompt: ?Prompt = null,
@@ -148,7 +148,7 @@ pub fn deinit(self: *Fields) void {
 
 pub fn restoreLastLogin(self: *Fields) !void {
     if (self.opts.username_mode == .picker) {
-        if (self.remembered.last_user) |last_user| {
+        if (self.cache.last_user) |last_user| {
             for (self.users.list.items, 0..) |choice, i| {
                 if (choice == .account and std.mem.eql(u8, choice.account, last_user)) {
                     self.users.idx = i;
@@ -160,7 +160,7 @@ pub fn restoreLastLogin(self: *Fields) !void {
         return;
     }
 
-    const username = self.remembered.last_user orelse return self.restoreSession(null);
+    const username = self.cache.last_user orelse return self.restoreSession(null);
     for (username) |byte| {
         if (!std.ascii.isPrint(byte)) return self.restoreSession(null);
     }
@@ -179,7 +179,7 @@ fn restorePickedSession(self: *Fields) void {
 
 fn restoreSession(self: *Fields, username: ?[]const u8) void {
     self.sessions.idx = 0;
-    const remembered = if (username) |name| self.remembered.sessions.map.get(name) else null;
+    const remembered = if (username) |name| self.cache.sessions.map.get(name) else null;
     if (remembered == null and self.opts.default_session == null) return;
 
     for (self.sessions.list.items, 0..) |session, i| {
