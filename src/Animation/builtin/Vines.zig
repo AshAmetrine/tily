@@ -1,28 +1,12 @@
 const std = @import("std");
 const Terminal = @import("../../terminal.zig");
 const Rect = Terminal.Rect;
-const BoxLedge = @import("../BoxLedge.zig");
+const Surfaces = @import("../Surfaces.zig");
+const Surface = Surfaces.Surface;
 const Pile = @import("../pile.zig");
 
 const Vines = @This();
 const Point = struct { x: u31, y: u31 };
-
-const Surface = enum {
-    ground,
-    roof,
-
-    const Bounds = struct { left: u31, width: u31, row: u31 };
-
-    fn bounds(self: Surface, win: Rect, box: ?BoxLedge) ?Bounds {
-        return switch (self) {
-            .ground => .{ .left = 0, .width = win.width, .row = win.height - 1 },
-            .roof => if (box) |ledge|
-                .{ .left = ledge.left, .width = ledge.width, .row = ledge.row }
-            else
-                null,
-        };
-    }
-};
 
 const bloom_age = 300;
 const wilt_duration = 300;
@@ -33,22 +17,17 @@ const landing_gap = 4;
 
 const Root = struct {
     column: f64,
-    surface: Surface,
+    surface: usize,
 
-    fn at(surface: Surface, bounds: Surface.Bounds, x: u31) Root {
+    fn at(surface: Surface, x: u31) Root {
         return .{
-            .column = relative(x - bounds.left, bounds.width),
-            .surface = surface,
+            .column = relative(x - surface.left, surface.width),
+            .surface = surface.index,
         };
     }
 
-    fn screenX(self: Root, bounds: Surface.Bounds) u31 {
-        return bounds.left + grid(self.column, bounds.width);
-    }
-
-    fn point(self: Root, win: Rect, box: ?BoxLedge) ?Point {
-        const bounds = self.surface.bounds(win, box) orelse return null;
-        return .{ .x = self.screenX(bounds), .y = bounds.row };
+    fn screenX(self: Root, surface: Surface) u31 {
+        return surface.left + grid(self.column, surface.width);
     }
 };
 
@@ -94,14 +73,15 @@ const Seed = struct {
         };
     }
 
-    fn clears(self: Seed, win: Rect, from: Point, target: Point, collision: []const Rect) bool {
+    fn clears(self: Seed, surfaces: Surfaces, from: Point, target: Point) bool {
         const dx = absDiff(from.x, target.x);
         const dy = absDiff(from.y, target.y);
         // Check at finer than cell resolution so long flights also clear the edges.
         const samples = 2 * (@as(u64, dx) + dy + 16);
         for (0..samples + 1) |i| {
             const progress = @as(f64, @floatFromInt(i)) / @as(f64, @floatFromInt(samples));
-            if (collides(win, collision, self.point(win, target, progress))) return false;
+            const pos = self.point(surfaces.win, target, progress);
+            if (surfaces.collides(pos.x, pos.y)) return false;
         }
         return true;
     }
@@ -140,35 +120,41 @@ const Route = struct {
 
 plants: [48]?Plant = @splat(null),
 fragments: [48]?Fragment = @splat(null),
-columns: std.ArrayList(std.EnumArray(Surface, Stack)) = .empty,
+piles: std.ArrayList(std.ArrayList(Stack)) = .empty,
 landing_delay: u8 = 0,
 
 pub fn deinit(self: *Vines, allocator: std.mem.Allocator) void {
-    self.columns.deinit(allocator);
+    for (self.piles.items) |*pile| pile.deinit(allocator);
+    self.piles.deinit(allocator);
 }
 
 pub fn update(
     self: *Vines,
     allocator: std.mem.Allocator,
-    win: Rect,
-    box: ?BoxLedge,
-    collision: []const Rect,
+    surfaces: Surfaces,
     random: std.Random,
 ) !void {
+    const win = surfaces.win;
     if (win.isEmpty()) return;
     // Keep clipped columns so shrinking the terminal does not erase piles.
-    try self.columns.appendNTimes(allocator, .initFill(.{}), win.width -| self.columns.items.len);
+    const count = surfaces.collision.len + 1;
+    try self.piles.appendNTimes(allocator, .empty, count -| self.piles.items.len);
+    for (self.piles.items[0..count], 0..) |*pile, i| {
+        const surface = surfaces.get(i) orelse continue;
+        try pile.appendNTimes(allocator, .{}, surface.width -| pile.items.len);
+    }
     self.landing_delay -|= 1;
-    self.updateFragments(win, box);
-    self.agePlants(win, box, random);
+    self.updateFragments(surfaces);
+    self.agePlants(surfaces, random);
 
     for (&self.plants) |*slot| {
         const plant = if (slot.*) |*value| value else continue;
         const seed = if (plant.seed) |*value| value else continue;
         if (seed.age < seed.duration) {
             seed.age += 1;
-            if (self.landingPoint(win, box, seed.target)) |target| {
-                if (collides(win, collision, seed.currentPoint(win, target))) {
+            if (self.landingPoint(surfaces, seed.target)) |target| {
+                const pos = seed.currentPoint(win, target);
+                if (surfaces.collides(pos.x, pos.y)) {
                     plant.seed = null;
                     plant.next_seed_age = plant.age + 40;
                 }
@@ -180,7 +166,7 @@ pub fn update(
         plant.seed = null;
         plant.next_seed_age = plant.age + random.intRangeAtMost(u16, 80, 150);
         // The destination has been reserved since launch.
-        self.sprout(win, box, root, random);
+        self.sprout(surfaces, root, random);
     }
 
     var reserved: usize = 0;
@@ -189,8 +175,8 @@ pub fn update(
         reserved += 1 + @as(usize, @intFromBool(plant.seed != null));
     }
     if (reserved == 0) {
-        if (self.findGroundRoot(win, box, random)) |root| {
-            self.sprout(win, box, root, random);
+        if (self.findGroundRoot(surfaces, random)) |root| {
+            self.sprout(surfaces, root, random);
         }
         return;
     }
@@ -204,9 +190,9 @@ pub fn update(
         {
             continue;
         }
-        const path = route(win, box, plant.*) orelse continue;
+        const path = route(surfaces, plant.*) orelse continue;
         const from = path.point(path.len - 1);
-        if (self.findSeed(win, box, collision, from, random)) |seed| {
+        if (self.findSeed(surfaces, from, random)) |seed| {
             if (seed.duration >= self.landing_delay) {
                 self.landing_delay = seed.duration + landing_gap;
                 plant.seed = seed;
@@ -220,26 +206,25 @@ pub fn update(
 
 fn findSeed(
     self: *const Vines,
-    win: Rect,
-    box: ?BoxLedge,
-    collision: []const Rect,
+    surfaces: Surfaces,
     from: Point,
     random: std.Random,
 ) ?Seed {
+    const win = surfaces.win;
     const drift = @as(f64, @floatFromInt(random.intRangeAtMost(i8, -5, 5)));
     const lift = asFloat(random.intRangeAtMost(u8, 1, 6));
     const from_x = relative(from.x, win.width);
     const from_y = relative(from.y, win.height);
     var selected: ?Seed = null;
     var choices: u32 = 0;
-    for (std.enums.values(Surface)) |surface| {
-        const bounds = surface.bounds(win, box) orelse continue;
-        if (surface == .roof and from.y > bounds.row) continue;
-        for (bounds.left..bounds.left + bounds.width) |column| {
+    for (0..surfaces.collision.len + 1) |i| {
+        const surface = surfaces.get(i) orelse continue;
+        if (surface.index != 0 and from.y > surface.row) continue;
+        for (surface.left..surface.left + surface.width) |column| {
             const x: u31 = @intCast(column);
-            if (!self.rootAvailable(surface, bounds, x)) continue;
-            const root = Root.at(surface, bounds, x);
-            const target = self.landingPoint(win, box, root) orelse continue;
+            if (!self.rootAvailable(surface, x)) continue;
+            const root = Root.at(surface, x);
+            const target = self.landingPoint(surfaces, root) orelse continue;
             const distance = absDiff(from.x, x);
             var seed: Seed = .{
                 .from_x = from_x,
@@ -249,11 +234,11 @@ fn findSeed(
                 .lift = lift,
                 .duration = @intCast(std.math.clamp(distance +| 12, 18, 50)),
             };
-            if (collision.len != 0 and !seed.clears(win, from, target, collision)) {
+            if (surfaces.collision.len != 0 and !seed.clears(surfaces, from, target)) {
                 // Seeds beneath an obstacle may only have room for a shallow flight.
                 seed.drift = 0;
                 seed.lift = 0.25;
-                if (!seed.clears(win, from, target, collision)) continue;
+                if (!seed.clears(surfaces, from, target)) continue;
             }
 
             choices += 1;
@@ -263,19 +248,19 @@ fn findSeed(
     return selected;
 }
 
-fn agePlants(self: *Vines, win: Rect, box: ?BoxLedge, random: std.Random) void {
+fn agePlants(self: *Vines, surfaces: Surfaces, random: std.Random) void {
     for (&self.plants) |*slot| {
         const plant = if (slot.*) |*value| value else continue;
         const previous_age = plant.age;
         const death_age = plant.wilt_start + wilt_duration;
         plant.age = @min(death_age, plant.age + growth_rate);
         if (plant.age >= plant.wilt_start) {
-            if (route(win, box, plant.*)) |path| {
+            if (route(surfaces, plant.*)) |path| {
                 const before = plant.visible(previous_age, path.len);
                 const after = plant.visible(plant.age, path.len);
                 for (after..before) |step| {
                     const pos = path.point(@intCast(step));
-                    self.dropFragment(pos, win, random);
+                    self.dropFragment(pos, surfaces.win, random);
                 }
             }
         }
@@ -283,8 +268,8 @@ fn agePlants(self: *Vines, win: Rect, box: ?BoxLedge, random: std.Random) void {
     }
 }
 
-fn sprout(self: *Vines, win: Rect, box: ?BoxLedge, root: Root, random: std.Random) void {
-    if (self.landingPoint(win, box, root) == null) return;
+fn sprout(self: *Vines, surfaces: Surfaces, root: Root, random: std.Random) void {
+    if (self.landingPoint(surfaces, root) == null) return;
     for (&self.plants) |*slot| {
         if (slot.* != null) continue;
         const first_seed_age = random.intRangeAtMost(u16, 450, 650);
@@ -302,35 +287,34 @@ fn sprout(self: *Vines, win: Rect, box: ?BoxLedge, root: Root, random: std.Rando
 
 fn findGroundRoot(
     self: *const Vines,
-    win: Rect,
-    box: ?BoxLedge,
+    surfaces: Surfaces,
     random: std.Random,
 ) ?Root {
     var selected: ?Root = null;
     var choices: u32 = 0;
-    const bounds = Surface.ground.bounds(win, box).?;
-    for (0..bounds.width) |column| {
-        const root = Root.at(.ground, bounds, @intCast(column));
-        if (self.landingPoint(win, box, root) == null) continue;
+    const ground = surfaces.floor();
+    for (0..ground.width) |column| {
+        const root = Root.at(ground, @intCast(column));
+        if (self.landingPoint(surfaces, root) == null) continue;
         choices += 1;
         if (random.uintLessThan(u32, choices) == 0) selected = root;
     }
     return selected;
 }
 
-fn rootAvailable(self: *const Vines, surface: Surface, bounds: Surface.Bounds, x: u31) bool {
+fn rootAvailable(self: *const Vines, surface: Surface, x: u31) bool {
     for (self.plants) |slot| {
         const plant = slot orelse continue;
-        if (nearRoot(plant.root, surface, bounds, x)) return false;
+        if (nearRoot(plant.root, surface, x)) return false;
         if (plant.seed) |seed| {
-            if (nearRoot(seed.target, surface, bounds, x)) return false;
+            if (nearRoot(seed.target, surface, x)) return false;
         }
     }
     return true;
 }
 
-fn nearRoot(root: Root, surface: Surface, bounds: Surface.Bounds, x: u31) bool {
-    return root.surface == surface and absDiff(root.screenX(bounds), x) < root_spacing;
+fn nearRoot(root: Root, surface: Surface, x: u31) bool {
+    return root.surface == surface.index and absDiff(root.screenX(surface), x) < root_spacing;
 }
 
 fn dropFragment(self: *Vines, pos: Point, win: Rect, random: std.Random) void {
@@ -347,7 +331,8 @@ fn dropFragment(self: *Vines, pos: Point, win: Rect, random: std.Random) void {
     }
 }
 
-fn updateFragments(self: *Vines, win: Rect, box: ?BoxLedge) void {
+fn updateFragments(self: *Vines, surfaces: Surfaces) void {
+    const win = surfaces.win;
     for (&self.fragments) |*slot| {
         const fall = if (slot.*) |*value| value else continue;
         fall.ticks +%= 1;
@@ -357,17 +342,12 @@ fn updateFragments(self: *Vines, win: Rect, box: ?BoxLedge) void {
         const wind = if (fall.ticks % 4 == 0) fall.drift else 0;
         const offset = @as(f64, @floatFromInt(wind)) / asFloat(win.width);
         const x = grid(fall.x + offset, win.width);
-        const surface: Surface = if (box) |ledge|
-            if (old_y <= ledge.row and ledge.contains(x)) .roof else .ground
-        else
-            .ground;
-        const bounds = surface.bounds(win, box).?;
-        const base: Point = .{ .x = x, .y = bounds.row };
-        const limit = stackLimit(box, surface, base);
-        const index = columnIndex(box, surface, x);
-        const stack = self.columns.items[index].getPtr(surface);
-        if (y >= base.y - @min(stack.len, limit -| 1)) {
-            const next = self.downhill(win, box, surface, base, stack.len, fall.drift);
+        const surface = surfaces.below(x, old_y);
+        const limit = @min(fragment_stack_limit, surfaces.room(surface, x));
+        const pile = self.piles.items[surface.index].items;
+        const stack = &pile[x - surface.left];
+        if (y >= surface.row - @min(stack.len, limit -| 1)) {
+            const next = downhill(surfaces, surface, pile, x, fall.drift);
             if (next != x) {
                 // Leave the fragment airborne until it reaches the lower surface.
                 fall.x = relative(next, win.width);
@@ -386,49 +366,18 @@ fn updateFragments(self: *Vines, win: Rect, box: ?BoxLedge) void {
     }
 }
 
-fn downhill(
-    self: *const Vines,
-    win: Rect,
-    box: ?BoxLedge,
-    surface: Surface,
-    base: Point,
-    height: u31,
-    drift: i2,
-) u31 {
-    var depths: [2]u31 = @splat(height);
-    for ([_]i2{ -1, 1 }, &depths) |direction, *depth| {
-        const neighbor = @as(i64, base.x) + direction;
-        if (neighbor < 0 or neighbor >= win.width) continue;
-        const next: u31 = @intCast(neighbor);
-        if (surface == .roof and !box.?.contains(next)) continue;
-        if (surfaceRoom(box, surface, .{ .x = next, .y = base.y }) == 0) continue;
-        depth.* = self.stackHeight(box, surface, next);
-    }
-    return @intCast(Pile.downhill(base.x, height, depths[0], depths[1], 1, .{
-        .prefer_left = drift < 0,
-    }));
-}
-
-fn stackLimit(box: ?BoxLedge, surface: Surface, base: Point) u31 {
-    return @min(fragment_stack_limit, surfaceRoom(box, surface, base));
-}
-
-fn surfaceRoom(box: ?BoxLedge, surface: Surface, base: Point) u31 {
-    const height = base.y + 1;
-    if (box) |ledge| {
-        if (surface == .ground and ledge.contains(base.x)) return height -| ledge.below;
-    }
-    return height;
-}
-
-fn columnIndex(box: ?BoxLedge, surface: Surface, x: u31) u31 {
-    return if (surface == .roof) x - box.?.left else x;
-}
-
-fn stackHeight(self: *const Vines, box: ?BoxLedge, surface: Surface, x: u31) u31 {
-    const index = columnIndex(box, surface, x);
-    if (index >= self.columns.items.len) return 0;
-    return self.columns.items[index].get(surface).len;
+fn downhill(surfaces: Surfaces, surface: Surface, pile: []const Stack, x: u31, drift: i2) u31 {
+    const column = x - surface.left;
+    const height = pile[column].len;
+    const left = if (column > 0 and surfaces.room(surface, x - 1) > 0)
+        pile[column - 1].len
+    else
+        height;
+    const right = if (column + 1 < surface.width and surfaces.room(surface, x + 1) > 0)
+        pile[column + 1].len
+    else
+        height;
+    return @intCast(Pile.downhill(x, height, left, right, 1, .{ .prefer_left = drift < 0 }));
 }
 
 const Colors = struct {
@@ -439,12 +388,11 @@ const Colors = struct {
 
 pub fn draw(
     self: *const Vines,
-    win: Rect,
-    box: ?BoxLedge,
-    collision: []const Rect,
+    surfaces: Surfaces,
     dim: bool,
     terminal_color: *const Terminal.Color,
 ) !void {
+    const win = surfaces.win;
     if (win.isEmpty()) return;
     const seed_attrs: Terminal.Attributes = .{ .fg = terminal_color.namedColor(.white, .{}) };
     const colors: Colors = .{
@@ -463,38 +411,38 @@ pub fn draw(
     }
     for (self.plants) |slot| {
         const plant = slot orelse continue;
-        try drawPlant(plant, win, box, &colors);
+        try drawPlant(plant, surfaces, &colors);
     }
-    for (std.enums.values(Surface)) |surface| {
-        const bounds = surface.bounds(win, box) orelse continue;
-        const y = bounds.row;
-        const width = @min(bounds.width, self.columns.items.len);
-        for (self.columns.items[0..width], bounds.left..) |column, i| {
-            const stack = column.get(surface);
-            const x: u31 = @intCast(i);
-            const visible = @min(stack.len, stackLimit(box, surface, .{ .x = x, .y = y }));
+    for (0..surfaces.collision.len + 1) |i| {
+        const surface = surfaces.get(i) orelse continue;
+        if (i >= self.piles.items.len) break;
+        const pile = self.piles.items[i].items;
+        const width = @min(surface.width, pile.len);
+        for (pile[0..width], surface.left..) |stack, column| {
+            const x: u31 = @intCast(column);
+            const visible = @min(stack.len, surfaces.room(surface, x));
             for (stack.glyphs[0..visible], 0..) |glyph, layer| {
-                try win.setCell(x, y - @as(u31, @intCast(layer)), glyph, colors.dry);
+                try win.setCell(x, surface.row - @as(u31, @intCast(layer)), glyph, colors.dry);
             }
         }
     }
     for (self.plants) |slot| {
         const plant = slot orelse continue;
         const seed = plant.seed orelse continue;
-        const target = self.landingPoint(win, box, seed.target) orelse continue;
+        const target = self.landingPoint(surfaces, seed.target) orelse continue;
         const pos = seed.currentPoint(win, target);
-        if (collides(win, collision, pos)) continue;
+        if (surfaces.collides(pos.x, pos.y)) continue;
         try win.setCell(pos.x, pos.y, '.', seed_attrs);
     }
 }
 
 fn drawPlant(
     plant: Plant,
-    win: Rect,
-    box: ?BoxLedge,
+    surfaces: Surfaces,
     colors: *const Colors,
 ) !void {
-    const path = route(win, box, plant) orelse return;
+    const win = surfaces.win;
+    const path = route(surfaces, plant) orelse return;
     const wilting = plant.age >= plant.wilt_start;
     const flowering = plant.age >= bloom_age and !wilting;
     const head: u21 = if (flowering) '*' else if (wilting) 'o' else '+';
@@ -522,9 +470,7 @@ fn drawPlant(
                 if (!right and dx > pos.x) break;
                 const x = if (right) pos.x + dx else pos.x - dx;
                 const y = pos.y - rise;
-                if (box) |ledge| {
-                    if (ledge.contains(x) and y > ledge.row and y < ledge.below) break;
-                }
+                if (surfaces.collides(x, y)) break;
                 const tip = dx == length and plant.age >= bloom_age;
                 const glyph: u21 = if (tip) head else if (right) '/' else '\\';
                 try win.setCell(x, y, glyph, if (tip) head_attrs else stem_attrs);
@@ -545,29 +491,32 @@ fn drawPlant(
     }
 }
 
-fn landingPoint(self: *const Vines, win: Rect, box: ?BoxLedge, root: Root) ?Point {
-    const base = root.point(win, box) orelse return null;
-    const stack = self.stackHeight(box, root.surface, base.x);
-    if (stack >= surfaceRoom(box, root.surface, base)) return null;
-    return .{ .x = base.x, .y = base.y - stack };
+fn landingPoint(self: *const Vines, surfaces: Surfaces, root: Root) ?Point {
+    const surface = surfaces.get(root.surface) orelse return null;
+    const x = root.screenX(surface);
+    if (root.surface >= self.piles.items.len) return null;
+    const pile = self.piles.items[root.surface].items;
+    const column = x - surface.left;
+    const stack = if (column < pile.len) pile[column].len else 0;
+    if (stack >= surfaces.room(surface, x)) return null;
+    return .{ .x = x, .y = surface.row - stack };
 }
 
-fn route(win: Rect, box: ?BoxLedge, plant: Plant) ?Route {
-    const root = plant.root.point(win, box) orelse return null;
-    const room = surfaceRoom(box, plant.root.surface, root);
+fn route(surfaces: Surfaces, plant: Plant) ?Route {
+    const win = surfaces.win;
+    const surface = surfaces.get(plant.root.surface) orelse return null;
+    const root: Point = .{ .x = plant.root.screenX(surface), .y = surface.row };
+    const room = surfaces.room(surface, root.x);
     if (room == 0) return null;
 
     var left: u31 = 0;
     var right = win.width - 1;
-    if (plant.root.surface == .ground) {
-        if (box) |ledge| {
-            const end = ledge.left + ledge.width;
-            if (root.x < ledge.left) {
-                right = ledge.left - 1;
-            } else if (root.x >= end) {
-                left = end;
-            }
-        }
+    for (surfaces.collision) |rect| {
+        if (rect.isEmpty() or rect.y > win.y + root.y) continue;
+        const start = rect.x - win.x;
+        const end = start + rect.width;
+        if (root.x < start) right = @min(right, start - 1);
+        if (root.x >= end) left = @max(left, end);
     }
 
     const clearance = room - 1;
@@ -579,16 +528,6 @@ fn route(win: Rect, box: ?BoxLedge, plant: Plant) ?Route {
         .right = right,
         .leans_right = plant.variant % 2 == 0,
     };
-}
-
-fn collides(win: Rect, collision: []const Rect, pos: Point) bool {
-    const x = win.x + pos.x;
-    const y = win.y + pos.y;
-    for (collision) |rect| {
-        if (x >= rect.x and x - rect.x < rect.width and
-            y >= rect.y and y - rect.y < rect.height) return true;
-    }
-    return false;
 }
 
 fn absDiff(a: u31, b: u31) u31 {

@@ -1,7 +1,6 @@
 const std = @import("std");
 const zlua = @import("zlua");
 const time = @import("time.zig");
-const Animation = @import("Animation.zig");
 const Login = @import("Login.zig");
 const Fields = Login.Fields;
 const Layer = @import("Layer.zig");
@@ -247,8 +246,9 @@ fn resolveAll(
     }
 }
 
-pub fn scene(self: *const Ui) Animation.Scene {
-    return .{ .collision = if (self.hidden) &.{} else self.layout.collisions.items };
+/// Keep collision order stable so animations can retain piles across frames.
+pub fn collisions(self: *const Ui) []const Rect {
+    return if (self.hidden) &.{} else self.layout.collisions.items;
 }
 
 pub fn needsTick(self: *const Ui) bool {

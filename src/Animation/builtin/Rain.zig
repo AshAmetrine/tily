@@ -1,7 +1,7 @@
 const std = @import("std");
 const Terminal = @import("../../terminal.zig");
 const Rect = Terminal.Rect;
-const BoxLedge = @import("../BoxLedge.zig");
+const Surfaces = @import("../Surfaces.zig");
 const Depth = @import("../depth.zig");
 
 const Rain = @This();
@@ -19,6 +19,7 @@ const Drop = struct {
     y: i64, // Half-rows from the top.
     speed: u3,
     kind: enum { rain, bead, drip } = .rain,
+    toward_left: bool = false,
 };
 
 const Splash = struct { x: u31, y: u31 };
@@ -74,7 +75,7 @@ pub fn resize(self: *Rain, win: Rect) void {
     for (&self.drops) |*drop| {
         if (old_width == 0) {
             drop.* = self.spawn();
-            drop.y = self.random.uintLessThan(u32, self.airHeight());
+            drop.y = self.random.uintLessThan(u32, self.waterLevel());
         } else if (drop.kind == .bead) {
             drop.* = self.spawn();
         } else {
@@ -91,64 +92,53 @@ pub fn resize(self: *Rain, win: Rect) void {
     }
 }
 
-pub fn update(self: *Rain, ledge: ?BoxLedge) void {
+pub fn update(self: *Rain, surfaces: Surfaces) void {
     self.splash_count = 0;
     self.advanceFlood();
     if (self.phase == .draining) return;
     for (self.drops[0..self.drop_count]) |*drop| {
-        const surface = self.airHeight();
+        const water_level = self.waterLevel();
+        const row: u31 = @intCast(@divTrunc(@max(0, drop.y), 2));
+        const surface = surfaces.below(drop.x, row);
         if (drop.kind == .bead) {
-            if (ledge) |box| {
-                if (drop.y < surface and box.contains(drop.x)) {
-                    self.moveBead(drop, box);
-                    continue;
-                }
+            if (surface.index != 0 and surface.row == row and drop.y < water_level) {
+                self.moveBead(drop, surfaces, surface);
+                continue;
             }
             drop.* = self.spawn();
             continue;
         }
 
-        const previous_y = drop.y;
         drop.y += drop.speed;
-        if (drop.kind == .rain) {
-            if (ledge) |box| {
-                const roof = (@as(i64, box.row) + 1) * 2;
-                if (roof <= surface and previous_y < roof and drop.y >= roof and
-                    box.contains(drop.x))
-                {
-                    drop.kind = .bead;
-                    drop.y = @as(i64, box.row) * 2;
-                    self.splash(drop.*, box.row);
-                    continue;
-                }
-            }
+        const roof = (@as(i64, surface.row) + 1) * 2;
+        if (surface.index != 0 and roof <= water_level and drop.y >= roof) {
+            drop.kind = .bead;
+            drop.toward_left = drop.x - surface.left <= (surface.width - 1) / 2;
+            drop.y = @as(i64, surface.row) * 2;
+            self.splash(drop.*, surface.row);
+            continue;
         }
-        if (drop.y >= surface) {
-            self.splash(drop.*, @intCast(@divCeil(surface, 2) -| 1));
+        if (drop.y >= water_level) {
+            self.splash(drop.*, @intCast(@divCeil(water_level, 2) -| 1));
             self.recordImpact(drop.x);
             drop.* = self.spawn();
         }
     }
 }
 
-fn moveBead(self: *const Rain, drop: *Drop, box: BoxLedge) void {
-    const right = box.left + box.width - 1;
-    const toward_left = drop.x - box.left <= right - drop.x;
-    const corner = if (toward_left) box.left else right;
-    if (drop.x != corner) {
-        if (toward_left) drop.x -= 1 else drop.x += 1;
-        return;
+fn moveBead(self: *const Rain, drop: *Drop, surfaces: Surfaces, ledge: Surfaces.Surface) void {
+    // Keep rolling in the same direction across adjoining ledges.
+    if ((drop.toward_left and drop.x == 0) or
+        (!drop.toward_left and drop.x + 1 == self.width))
+    {
+        const rect = surfaces.collision[ledge.index - 1];
+        drop.y = @as(i64, rect.y - surfaces.win.y + rect.height) * 2;
+    } else {
+        drop.x = if (drop.toward_left) drop.x - 1 else drop.x + 1;
+        if (ledge.contains(drop.x) or surfaces.below(drop.x, ledge.row).row == ledge.row) return;
     }
-
     drop.kind = .drip;
     drop.speed = slow_speed;
-    if (toward_left and corner > 0) {
-        drop.x -= 1;
-    } else if (!toward_left and corner + 1 < self.width) {
-        drop.x += 1;
-    } else {
-        drop.y = @as(i64, box.below) * 2;
-    }
 }
 
 fn splash(self: *Rain, drop: Drop, impact_row: u31) void {
@@ -248,9 +238,9 @@ pub fn draw(
 }
 
 fn drawDrops(self: *const Rain, win: Rect, blue: Terminal.Attributes) !void {
-    const surface = self.airHeight();
+    const water_level = self.waterLevel();
     for (self.drops[0..self.drop_count]) |drop| {
-        if (drop.y < 0 or drop.y >= surface) continue;
+        if (drop.y < 0 or drop.y >= water_level) continue;
         const glyph: u21 = switch (drop.kind) {
             .rain => '|',
             .bead => '.',
@@ -259,7 +249,7 @@ fn drawDrops(self: *const Rain, win: Rect, blue: Terminal.Attributes) !void {
         try win.setCell(drop.x, @intCast(@divTrunc(drop.y, 2)), glyph, blue);
     }
     for (self.splashes[0..self.splash_count]) |mark| {
-        if (@as(u64, mark.y) * 2 >= surface) continue;
+        if (@as(u64, mark.y) * 2 >= water_level) continue;
         if (mark.x > 0) try win.setCell(mark.x - 1, mark.y, '`', blue);
         if (mark.x + 1 < win.width) try win.setCell(mark.x + 1, mark.y, ',', blue);
     }
@@ -269,7 +259,7 @@ fn fullDepth(self: *const Rain) u64 {
     return @as(u64, self.height) * units_per_cell;
 }
 
-fn airHeight(self: *const Rain) u32 {
+fn waterLevel(self: *const Rain) u32 {
     // Drops move in half-rows, so round the space above the water up to that grid.
     return @intCast(@divCeil(self.fullDepth() - self.water_depth, half_cell));
 }

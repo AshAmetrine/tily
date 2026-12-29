@@ -1,7 +1,7 @@
 const std = @import("std");
 const Terminal = @import("terminal.zig");
 const Rect = Terminal.Rect;
-const BoxLedge = @import("Animation/BoxLedge.zig");
+const Surfaces = @import("Animation/Surfaces.zig");
 const Depth = @import("Animation/depth.zig");
 const builtin = @import("Animation/builtin.zig");
 
@@ -15,18 +15,6 @@ const Options = struct {
     stars: builtin.Stars.Options = .{},
 };
 
-pub const Scene = struct {
-    /// Regions within the screen. Keep their order stable to retain piles.
-    collision: []const Rect = &.{},
-
-    fn firstLedge(self: Scene, win: Rect) ?BoxLedge {
-        for (self.collision) |rect| {
-            if (BoxLedge.fromWindow(win, rect)) |ledge| return ledge;
-        }
-        return null;
-    }
-};
-
 allocator: std.mem.Allocator,
 win: Rect,
 random: std.Random,
@@ -34,7 +22,12 @@ builtins: builtin.Instances = .{},
 opts: Options = .{},
 
 pub fn init(allocator: std.mem.Allocator, win: Rect, random: std.Random, opts: Options) Animation {
-    return .{ .allocator = allocator, .win = win, .random = random, .opts = opts };
+    return .{
+        .allocator = allocator,
+        .win = win,
+        .random = random,
+        .opts = opts,
+    };
 }
 
 pub fn deinit(self: *Animation) void {
@@ -45,50 +38,35 @@ pub fn deinit(self: *Animation) void {
     self.builtins.vines.deinit(self.allocator);
 }
 
-pub fn update(self: *Animation, mode: Type, scene: Scene) !void {
+pub fn update(self: *Animation, mode: Type, collisions: []const Rect) !void {
+    const surfaces: Surfaces = .{ .win = self.win, .collision = collisions };
     return switch (mode) {
-        .snow => self.builtins.snow.?.update(self.win, scene.collision),
+        .snow => self.builtins.snow.?.update(self.win, collisions),
         .stars => self.builtins.stars.?.update(),
-        .rain => self.builtins.rain.?.update(scene.firstLedge(self.win)),
-        .vines => self.builtins.vines.update(
-            self.allocator,
-            self.win,
-            scene.firstLedge(self.win),
-            scene.collision,
-            self.random,
-        ),
-        .leaves => self.builtins.leaves.?.update(scene.firstLedge(self.win)),
+        .rain => self.builtins.rain.?.update(surfaces),
+        .vines => self.builtins.vines.update(self.allocator, surfaces, self.random),
+        .leaves => self.builtins.leaves.?.update(surfaces),
     };
 }
 
 pub fn draw(
     self: *const Animation,
     mode: Type,
-    scene: Scene,
+    collisions: []const Rect,
     terminal_color: *const Terminal.Color,
 ) !void {
+    const surfaces: Surfaces = .{ .win = self.win, .collision = collisions };
     return switch (mode) {
         .snow => self.builtins.snow.?.draw(self.win),
         .stars => self.builtins.stars.?.draw(self.win),
         .rain => self.builtins.rain.?.draw(self.win, self.opts.dim_colors, terminal_color),
-        .vines => self.builtins.vines.draw(
-            self.win,
-            scene.firstLedge(self.win),
-            scene.collision,
-            self.opts.dim_colors,
-            terminal_color,
-        ),
-        .leaves => self.builtins.leaves.?.draw(
-            self.win,
-            scene.firstLedge(self.win),
-            self.opts.dim_colors,
-            terminal_color,
-        ),
+        .vines => self.builtins.vines.draw(surfaces, self.opts.dim_colors, terminal_color),
+        .leaves => self.builtins.leaves.?.draw(surfaces, self.opts.dim_colors, terminal_color),
     };
 }
 
-pub fn drawSnowOverlay(self: *Animation, scene: Scene) !void {
-    try self.builtins.snow.?.drawOverlay(self.win, scene.collision);
+pub fn drawSnowOverlay(self: *Animation, collisions: []const Rect) !void {
+    try self.builtins.snow.?.drawOverlay(self.win, collisions);
 }
 
 pub fn resize(self: *Animation, win: Rect) !void {

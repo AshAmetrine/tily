@@ -1,11 +1,11 @@
 const std = @import("std");
 const Terminal = @import("../../terminal.zig");
 const Rect = Terminal.Rect;
-const BoxLedge = @import("../BoxLedge.zig");
+const Surfaces = @import("../Surfaces.zig");
 const Pile = @import("../pile.zig");
 
 const Leaves = @This();
-const Surface = enum { floor, ledge };
+const Surface = Surfaces.Surface;
 
 const Leaf = struct {
     glyph: u2,
@@ -27,9 +27,9 @@ const Leaf = struct {
     }
 };
 
-const Column = struct {
-    floor: std.ArrayList(Leaf) = .empty,
-    ledge: [2]?Leaf = @splat(null),
+const Stack = struct {
+    leaves: [2]Leaf = undefined,
+    len: u2 = 0,
 };
 
 const Particle = struct {
@@ -60,7 +60,8 @@ const gust_row_interval = 8;
 allocator: std.mem.Allocator,
 random: std.Random,
 particles: std.ArrayList(Particle) = .empty,
-columns: std.ArrayList(Column) = .empty,
+floor: std.ArrayList(std.ArrayList(Leaf)) = .empty,
+ledges: std.ArrayList(std.ArrayList(Stack)) = .empty,
 width: u31 = 0,
 height: u31 = 0,
 count: usize = 0,
@@ -83,8 +84,10 @@ pub fn init(
 }
 
 pub fn deinit(self: *Leaves) void {
-    for (self.columns.items) |*column| column.floor.deinit(self.allocator);
-    self.columns.deinit(self.allocator);
+    for (self.ledges.items) |*ledge| ledge.deinit(self.allocator);
+    self.ledges.deinit(self.allocator);
+    for (self.floor.items) |*column| column.deinit(self.allocator);
+    self.floor.deinit(self.allocator);
     self.particles.deinit(self.allocator);
     self.* = undefined;
 }
@@ -92,7 +95,7 @@ pub fn deinit(self: *Leaves) void {
 pub fn reserveColumns(self: *Leaves, win: Rect) !void {
     if (win.height == 0) return;
     // Keep columns hidden by a smaller window for when it grows again.
-    try self.columns.appendNTimes(self.allocator, .{}, win.width -| self.columns.items.len);
+    try self.floor.appendNTimes(self.allocator, .empty, win.width -| self.floor.items.len);
 }
 
 pub fn resize(self: *Leaves, win: Rect) void {
@@ -120,8 +123,8 @@ pub fn resize(self: *Leaves, win: Rect) void {
     if (self.gust) |*gust| {
         gust.row = @min(gust.row, self.height -| 2);
     } else {
-        for (self.columns.items[0..self.width]) |column| {
-            if (column.floor.items.len >= self.height) {
+        for (self.floor.items[0..self.width]) |column| {
+            if (column.items.len >= self.height) {
                 self.startGust();
                 break;
             }
@@ -129,10 +132,13 @@ pub fn resize(self: *Leaves, win: Rect) void {
     }
 }
 
-pub fn update(self: *Leaves, ledge: ?BoxLedge) !void {
-    if (self.gust) |*gust| {
-        return self.updateGust(gust, ledge);
+pub fn update(self: *Leaves, surfaces: Surfaces) !void {
+    const extra = surfaces.collision.len -| self.ledges.items.len;
+    try self.ledges.appendNTimes(self.allocator, .empty, extra);
+    for (surfaces.collision, self.ledges.items[0..surfaces.collision.len]) |rect, *ledge| {
+        try ledge.appendNTimes(self.allocator, .{}, rect.width -| ledge.items.len);
     }
+    if (self.gust) |*gust| return self.updateGust(gust, surfaces);
 
     const height: f64 = @floatFromInt(self.height);
     const width: f64 = @floatFromInt(self.width);
@@ -144,7 +150,7 @@ pub fn update(self: *Leaves, ledge: ?BoxLedge) !void {
         if (@floor(particle.y) == previous_row) continue;
 
         errdefer particle.y = previous_y;
-        const landed = try self.settle(x, previous_row, particle.*, ledge);
+        const landed = try self.settle(x, previous_row, particle.*, surfaces);
         if (landed or particle.y >= height) {
             if (self.gust != null) {
                 particle.relative_x = -1;
@@ -169,20 +175,26 @@ pub fn update(self: *Leaves, ledge: ?BoxLedge) !void {
     }
 }
 
-fn settle(self: *Leaves, x: u31, previous_row: f64, particle: Particle, ledge: ?BoxLedge) !bool {
-    if (ledge) |box| if (box.contains(x) and self.settleLedge(box, x, previous_row, particle)) {
-        return true;
-    };
+fn settle(self: *Leaves, x: u31, previous_row: f64, particle: Particle, surfaces: Surfaces) !bool {
+    const row: u31 = @intFromFloat(@max(0, previous_row));
+    const surface = surfaces.below(x, row);
+    const depth = self.pileDepth(surface, x);
+    const landing: f64 = @floatFromInt(surface.row + 1 -| depth);
+    if (previous_row >= landing or particle.y < landing) return false;
 
-    const depth = pileDepth(self.columns.items[x], self.height, .floor);
-    const surface: f64 = @floatFromInt(self.height - depth);
-    if (previous_row >= surface or particle.y < surface) return false;
-
-    const destination = self.pileDestination(.floor, self.width, self.height, x);
-    const floor = &self.columns.items[destination].floor;
-    if (floor.items.len < self.height) {
-        try floor.append(self.allocator, particle.leaf);
-        if (floor.items.len == self.height) self.startGust();
+    const destination = self.pileDestination(surfaces, surface, x);
+    if (surface.index == 0) {
+        const floor = &self.floor.items[destination];
+        if (floor.items.len < self.height) {
+            try floor.append(self.allocator, particle.leaf);
+            if (floor.items.len == self.height) self.startGust();
+        }
+    } else {
+        const stack = &self.ledges.items[surface.index - 1].items[destination - surface.left];
+        if (stack.len < @min(stack.leaves.len, surfaces.room(surface, destination))) {
+            stack.leaves[stack.len] = particle.leaf;
+            stack.len += 1;
+        }
     }
     return true;
 }
@@ -193,7 +205,7 @@ fn startGust(self: *Leaves) void {
     for (self.particles.items) |*particle| particle.speed = self.gustSpeed();
 }
 
-fn updateGust(self: *Leaves, gust: *Gust, ledge: ?BoxLedge) !void {
+fn updateGust(self: *Leaves, gust: *Gust, surfaces: Surfaces) !void {
     const height: f64 = @floatFromInt(self.height);
     const width: f64 = @floatFromInt(self.width);
     const wind = gust.direction / width;
@@ -223,7 +235,7 @@ fn updateGust(self: *Leaves, gust: *Gust, ledge: ?BoxLedge) !void {
         gust.row_wait -= 1;
         return;
     }
-    try self.liftGustRow(gust.row, ledge);
+    try self.liftGustRow(gust.row, surfaces);
     if (gust.row < self.height -| 2) {
         gust.row += 1;
         gust.row_wait = gust_row_interval - 1;
@@ -236,35 +248,31 @@ fn updateGust(self: *Leaves, gust: *Gust, ledge: ?BoxLedge) !void {
     for (particles) |*particle| particle.* = self.spawn();
 }
 
-fn liftGustRow(self: *Leaves, row: u31, ledge: ?BoxLedge) !void {
+fn liftGustRow(self: *Leaves, row: u31, surfaces: Surfaces) !void {
     const minimum: usize = @intFromBool(self.height > 1);
-    // A column can contribute a leaf from the floor and another from the ledge.
-    const capacity = @as(usize, self.width) + if (ledge) |box| box.width else 0;
-    try self.particles.ensureUnusedCapacity(self.allocator, capacity);
-    for (self.columns.items[0..self.width], 0..) |*column, index| {
-        const x: u31 = @intCast(index);
-
-        if (ledge) |box| self.liftLedgeLeaf(box, x, row);
-
-        const floor = &column.floor;
-        if (floor.items.len > minimum) {
-            const y = self.height - pileDepth(column.*, self.height, .floor);
-            if (y <= row) self.particles.appendAssumeCapacity(self.lifted(floor.pop().?, x, y));
+    try self.particles.ensureUnusedCapacity(self.allocator, self.width);
+    for (self.floor.items[0..self.width], 0..) |*floor, index| {
+        if (floor.items.len <= minimum) continue;
+        const y = self.height -| @as(u31, @intCast(floor.items.len));
+        if (y <= row) {
+            self.particles.appendAssumeCapacity(self.lifted(floor.pop().?, @intCast(index), y));
         }
     }
-}
 
-fn liftLedgeLeaf(self: *Leaves, box: BoxLedge, x: u31, row: u31) void {
-    if (!box.contains(x)) return;
-
-    const slots = &self.columns.items[x - box.left].ledge;
-    const slot: u31 = @intFromBool(box.row != 0 and slots[1] != null);
-    const y = box.row - slot;
-    if (y > row) return;
-
-    const leaf = slots[slot] orelse return;
-    slots[slot] = null;
-    self.particles.appendAssumeCapacity(self.lifted(leaf, x, y));
+    for (1..surfaces.collision.len + 1) |i| {
+        const surface = surfaces.get(i) orelse continue;
+        if (surface.row > row + 1) continue;
+        const pile = self.ledges.items[i - 1].items[0..surface.width];
+        try self.particles.ensureUnusedCapacity(self.allocator, pile.len);
+        for (pile, surface.left..) |*stack, column| {
+            if (stack.len == 0) continue;
+            const y = surface.row -| (stack.len - 1);
+            if (y > row) continue;
+            stack.len -= 1;
+            const leaf = stack.leaves[stack.len];
+            self.particles.appendAssumeCapacity(self.lifted(leaf, @intCast(column), y));
+        }
+    }
 }
 
 fn lifted(self: *const Leaves, leaf: Leaf, x: u31, y: u31) Particle {
@@ -283,47 +291,38 @@ fn gustSpeed(self: *const Leaves) f64 {
     return 1 + 2 * self.random.float(f64);
 }
 
-fn settleLedge(self: Leaves, box: BoxLedge, x: u31, previous_row: f64, particle: Particle) bool {
-    const column = x - box.left;
-    const capacity = @min(box.row + 1, 2);
-    const depth = pileDepth(self.columns.items[column], capacity, .ledge);
-    const surface: f64 = @floatFromInt(box.row + 1 - depth);
-    if (previous_row >= surface or particle.y < surface) return false;
-
-    const destination = self.pileDestination(.ledge, box.width, capacity, column);
-    const target = &self.columns.items[destination];
-    const layer = pileDepth(target.*, capacity, .ledge);
-    if (layer < capacity) target.ledge[layer] = particle.leaf;
-    return true;
+fn pileDepth(self: *const Leaves, surface: Surface, x: u31) u31 {
+    if (surface.index == 0) return @intCast(self.floor.items[x].items.len);
+    return self.ledges.items[surface.index - 1].items[x - surface.left].len;
 }
 
-fn pileDepth(column: Column, cap: u31, surface: Surface) u31 {
-    if (surface == .floor) return @intCast(@min(cap, column.floor.items.len));
-    if (column.ledge[0] == null) return 0;
-    return if (cap == 2 and column.ledge[1] != null) 2 else 1;
-}
-
-fn pileDestination(self: Leaves, surface: Surface, width: u31, cap: u31, start: u31) usize {
-    const columns = self.columns.items[0..width];
-    const max_step: usize = if (surface == .floor) max_floor_step else 1;
-    var x: usize = start;
+fn pileDestination(self: *const Leaves, surfaces: Surfaces, surface: Surface, start: u31) u31 {
+    const max_step: usize = if (surface.index == 0) max_floor_step else 1;
+    const end = surface.left + surface.width;
+    var x = start;
     while (true) {
-        const depth = pileDepth(columns[x], cap, surface);
-        const left = if (x > 0) pileDepth(columns[x - 1], cap, surface) else depth;
-        const right = if (x + 1 < columns.len) pileDepth(columns[x + 1], cap, surface) else depth;
+        const depth = self.pileDepth(surface, x);
+        const left = if (x > surface.left and surfaces.room(surface, x - 1) > 0)
+            self.pileDepth(surface, x - 1)
+        else
+            depth;
+        const right = if (x + 1 < end and surfaces.room(surface, x + 1) > 0)
+            self.pileDepth(surface, x + 1)
+        else
+            depth;
         const next = Pile.downhill(x, depth, left, right, max_step, .{ .random = self.random });
         if (next == x) return x;
-        x = next;
+        x = @intCast(next);
     }
 }
 
 pub fn draw(
     self: Leaves,
-    win: Rect,
-    ledge: ?BoxLedge,
+    surfaces: Surfaces,
     dim: bool,
     terminal_color: *const Terminal.Color,
 ) !void {
+    const win = surfaces.win;
     if (win.isEmpty()) return;
     const width: f64 = @floatFromInt(win.width);
     const height: f64 = @floatFromInt(win.height);
@@ -339,19 +338,23 @@ pub fn draw(
         try particle.leaf.draw(win, x, y, colors);
     }
 
-    for (self.columns.items[0..win.width], 0..) |column, x| {
-        const depth = pileDepth(column, win.height, .floor);
-        for (column.floor.items[0..depth], 0..) |leaf, level| {
+    for (self.floor.items[0..win.width], 0..) |column, x| {
+        const depth = @min(win.height, column.items.len);
+        for (column.items[0..depth], 0..) |leaf, level| {
             try leaf.draw(win, @intCast(x), @intCast(win.height - 1 - level), colors);
         }
     }
-    if (ledge) |box| {
-        for (self.columns.items[0..box.width], 0..) |column, x| {
-            const screen_x = box.left + @as(u31, @intCast(x));
-            if (column.ledge[0]) |leaf| try leaf.draw(win, screen_x, box.row, colors);
-            if (box.row == 0) continue;
-            if (column.ledge[1]) |leaf| {
-                try leaf.draw(win, screen_x, box.row - 1, colors);
+    for (1..surfaces.collision.len + 1) |i| {
+        if (i > self.ledges.items.len) break;
+        const surface = surfaces.get(i) orelse continue;
+        const pile = self.ledges.items[i - 1].items;
+        const width_cells = @min(surface.width, pile.len);
+        for (pile[0..width_cells], surface.left..) |stack, column| {
+            if (stack.len == 0) continue;
+            const x: u31 = @intCast(column);
+            const visible = @min(stack.len, surfaces.room(surface, x));
+            for (stack.leaves[0..visible], 0..) |leaf, layer| {
+                try leaf.draw(win, x, surface.row - @as(u31, @intCast(layer)), colors);
             }
         }
     }

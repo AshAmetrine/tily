@@ -84,7 +84,7 @@ fn update(greeter: *Greeter, anim: *Animation, now_ms: i64) !void {
     const animations = &greeter.animations;
     const ui = &greeter.ui;
     if (animations.isRunning() and
-        !try animations.update(greeter, anim, ui.scene(), now_ms))
+        !try animations.update(greeter, anim, ui.collisions(), now_ms))
     {
         ui.invalidate(.draw);
     }
@@ -94,7 +94,7 @@ fn update(greeter: *Greeter, anim: *Animation, now_ms: i64) !void {
 fn draw(greeter: *Greeter, anim: *Animation, view: Ui.View) !bool {
     const animations = &greeter.animations;
     const ui = &greeter.ui;
-    const scene = ui.scene();
+    const collisions = ui.collisions();
     try tb.clear();
 
     const layers = if (ui.hidden)
@@ -107,7 +107,7 @@ fn draw(greeter: *Greeter, anim: *Animation, view: Ui.View) !bool {
     var ordered = layers.iterator(.{});
     while (ordered.next()) |index| {
         const layer: u8 = @intCast(index);
-        if (!try animations.draw(greeter, anim, scene, layer)) return false;
+        if (!try animations.draw(greeter, anim, collisions, layer)) return false;
         const label = greeter.activeKeymapLabel();
         if (!try ui.draw(&greeter.keymaps, label, view, layer)) return false;
     }

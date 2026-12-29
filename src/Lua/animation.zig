@@ -1,6 +1,7 @@
 const std = @import("std");
 const zlua = @import("zlua");
 const Phase = @import("../Lua.zig").Phase;
+const Rect = @import("../terminal.zig").Rect;
 const Animation = @import("../Animation.zig");
 const Keymaps = @import("keymap.zig").State;
 const Layer = @import("../Layer.zig");
@@ -334,14 +335,14 @@ pub const State = struct {
         self: *State,
         greeter: *Greeter,
         native: *Animation,
-        scene: Animation.Scene,
+        collisions: []const Rect,
         now_ms: i64,
     ) !bool {
         const selected = self.selected orelse return true;
         const elapsed_ms = now_ms - self.started_ms;
         for (selected.members()) |member| {
             if (member.kind == .native) {
-                try native.update(member.kind.native, scene);
+                try native.update(member.kind.native, collisions);
                 continue;
             }
             const method: Callback = .{ .update = elapsed_ms };
@@ -355,7 +356,7 @@ pub const State = struct {
         self: *State,
         greeter: *Greeter,
         native: *Animation,
-        scene: Animation.Scene,
+        collisions: []const Rect,
         layer: u8,
     ) !bool {
         if (!self.layers.isSet(layer)) return true;
@@ -364,8 +365,8 @@ pub const State = struct {
             const overlay = member.overlay_layer == layer;
             if (!base and !overlay) continue;
             if (member.kind == .native) {
-                if (base) try native.draw(member.kind.native, scene, &greeter.terminal_color);
-                if (overlay) try native.drawSnowOverlay(scene);
+                if (base) try native.draw(member.kind.native, collisions, &greeter.terminal_color);
+                if (overlay) try native.drawSnowOverlay(collisions);
                 continue;
             }
             if (base and !self.call(greeter, member, .draw, native)) return false;
