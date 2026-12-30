@@ -2,7 +2,7 @@ TILY(1) "https://github.com/ashametrine/tily"
 
 # NAME
 
-tily - terminal greeter for ZGSLD
+tily - Lua-configurable terminal greeter
 
 # SYNOPSIS
 
@@ -10,7 +10,8 @@ tily - terminal greeter for ZGSLD
 
 # DESCRIPTION
 
-*tily* is a terminal greeter for ZGSLD with a Lua-configurable login screen.
+*tily* is a terminal greeter for ZGSLD or greetd, depending on the
+backend selected at build time.
 
 # OPTIONS
 

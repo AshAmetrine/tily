@@ -1,8 +1,8 @@
 {
-  "zgsld-0.2.1-Q_79amcoBAAJ1TYGX_RdMx613TPJ3RGFUHLIMDMF19SB": {
+  "zgsld-0.3.0-Q_79al4nBAClQZVJhOU89GOVWAaFCCJolWjTeUDstfSV": {
     "name": "zgsld",
-    "url": "git+https://github.com/ashametrine/zgsld#96b4cf18ef851616316410d113a6c605d5e6b017",
-    "hash": "sha256-4L9Erg27saRqFOdY7/JTF6lZU0s4grdd7W6WUrugoGM="
+    "url": "git+https://github.com/ashametrine/zgsld#20f30e53ff5e410dc624b69e4cc4a2896418b6f8",
+    "hash": "sha256-Qdc25s4ADmU0+rAEEiEHXk7BVuFz1ojI3mNBC3JMAI8="
   },
   "clap-0.12.0-oBajB4XpAQCF1WRKnD5KOKPsnwwT_NNdAJ7Ww3irYJac": {
     "name": "clap",
@@ -73,5 +73,15 @@
     "name": "termbox2",
     "url": "https://github.com/termbox/termbox2/archive/refs/tags/v2.7.0.tar.gz",
     "hash": "sha256-X92IiUd2oOzZ0jyrIlIHv9tob1X97DlTeWRLbxOT7B4="
+  },
+  "zgsld_greetd-0.3.0-NEZnLJ2yAADTG4UMnuZUgterFltY3agU5atnL8VXP3p1": {
+    "name": "zgsld_greetd",
+    "url": "git+https://github.com/ashametrine/zgsld-greetd#24929b97ed6adaeee113e317761027b6807a66e4",
+    "hash": "sha256-pl8xDnb87RG5MDg6gW4sSdrBJGNatkW+ZlKJGA4X0pA="
+  },
+  "toml-0.3.0-bV14BUyoAQDjO4qvfMqxgdrsre4W1AlH7gvwpO4o9sA9": {
+    "name": "toml",
+    "url": "git+https://github.com/sam701/zig-toml#4eaf469d7d914dbe2102f0f59865f15d5415bc7b",
+    "hash": "sha256-RKw5OCMVAKmNlDjZj04j6tKI5W2mS4VxGrLwXeBRcJc="
   }
 }

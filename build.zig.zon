@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
         .zgsld = .{
-            .url = "git+https://github.com/ashametrine/zgsld#96b4cf18ef851616316410d113a6c605d5e6b017",
-            .hash = "zgsld-0.2.1-Q_79amcoBAAJ1TYGX_RdMx613TPJ3RGFUHLIMDMF19SB",
+            .url = "git+https://github.com/ashametrine/zgsld#20f30e53ff5e410dc624b69e4cc4a2896418b6f8",
+            .hash = "zgsld-0.3.0-Q_79al4nBAClQZVJhOU89GOVWAaFCCJolWjTeUDstfSV",
         },
         .toml = .{
             .url = "https://github.com/sam701/zig-toml/archive/9a208ed4793f7eed243194aa8e189265dd9e8f74.tar.gz",
@@ -28,6 +28,11 @@
         .termbox2_zig = .{
             .url = "git+https://github.com/ashametrine/termbox2-zig#e189466ad3f6ea2707768c9201861929ae6f29de",
             .hash = "termbox2_zig-0.2.0-f-wUkHBrAACooUnAQHnmSR2jnDxtWnI3fDa_Q8i2BfJB",
+        },
+        .zgsld_greetd = .{
+            .url = "git+https://github.com/ashametrine/zgsld-greetd#24929b97ed6adaeee113e317761027b6807a66e4",
+            .hash = "zgsld_greetd-0.3.0-NEZnLJ2yAADTG4UMnuZUgterFltY3agU5atnL8VXP3p1",
+            .lazy = true,
         },
     },
     .paths = .{

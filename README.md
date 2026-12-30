@@ -43,14 +43,18 @@ To compile Tily, you will need the following dependencies:
 
 Run the install script from the repository root to install Tily into `/usr/local`.
 
+- `--backend=<name>` selects the daemon backend (`embedded`, `zgsld` or `greetd`).
+  Defaults to `embedded`.
+- `--translations` includes translations and requires gettext.
+
 ```sh
 ./scripts/install.sh
 ```
 
-To include translations, make sure gettext is installed and pass `--translations`.
+To install Tily for greetd with translations:
 
 ```sh
-./scripts/install.sh --translations
+./scripts/install.sh --backend=greetd --translations
 ```
 
 #### NixOS
@@ -213,9 +217,7 @@ If you're using Tily's NixOS module, the path is `/run/current-system/sw/share/t
 
 ## Daemon configuration
 
-Tily includes an embedded daemon by default. To disable it, pass `-Dembed-daemon=false` to `zig build`.
-
-The default location for Tily's daemon configuration is `/etc/tily/daemon.toml`. You can override the default daemon config path by passing `--daemon-config`.
+By default, Tily's embedded daemon reads its configuration from `/etc/tily/daemon.toml`. You can specify a different path with `--daemon-config`.
 
 Tily's daemon config is compatible with [Zgsld](https://github.com/ashametrine/zgsld).
 

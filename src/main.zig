@@ -14,10 +14,15 @@ const Login = @import("Login.zig");
 const Fields = Login.Fields;
 const GreeterConfig = @import("Config.zig");
 
+const Connector = switch (build_options.backend) {
+    .embedded, .zgsld => zgsld.Connector.Zgsld,
+    .greetd => @import("zgsld_greetd").Connector,
+};
+
 pub fn main(init: std.process.Init) !void {
     try zgsld.dispatch(init, .{
         .greeter = greeterMain,
-        .daemon = .{ .run = if (build_options.embed_daemon) daemonMain else null },
+        .daemon = .{ .run = if (build_options.backend == .embedded) daemonMain else null },
     });
 }
 
@@ -36,7 +41,7 @@ const daemon_params =
     \\--vt <str>              Override the daemon VT with a number, current, or unmanaged.
 ;
 const cli_params = clap.parseParamsComptime(
-    cli_params_text ++ if (build_options.embed_daemon) daemon_params else "",
+    cli_params_text ++ if (build_options.backend == .embedded) daemon_params else "",
 );
 const CliResult = clap.Result(clap.Help, &cli_params, clap.parsers.default);
 const PreviewMode = enum { password, autologin };
@@ -83,9 +88,14 @@ fn run(init: std.process.Init, comptime role: enum { daemon, greeter }) !void {
             std.log.err("--validate cannot be combined with preview modes", .{});
             return error.InvalidArguments;
         }
-        const daemon_path = if (build_options.embed_daemon) res.args.@"daemon-config" else null;
+
+        const daemon_path = if (build_options.backend == .embedded)
+            res.args.@"daemon-config"
+        else
+            null;
+
         const defaults = res.args.config == null and daemon_path == null;
-        if (build_options.embed_daemon and (defaults or daemon_path != null)) {
+        if (build_options.backend == .embedded and (defaults or daemon_path != null)) {
             try runDaemon(init, &res);
         }
         if (defaults or res.args.config != null) try runGreeter(init, &res, preview_mode);
@@ -179,7 +189,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
     };
     var connector: union(enum) {
         preview: zgsld.Connector.Preview,
-        zgsld: zgsld.Connector.Zgsld,
+        backend: Connector,
     } = if (preview) .{
         .preview = .init(.fromInit(&init), .{
             .preview = .{
@@ -199,7 +209,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
                 .timeout_seconds = 5,
             } else null,
         }),
-    } else .{ .zgsld = .init(.fromInit(&init)) };
+    } else .{ .backend = .init(.fromInit(&init)) };
     defer switch (connector) {
         inline else => |*active| active.deinit(),
     };

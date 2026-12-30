@@ -2,13 +2,27 @@ const std = @import("std");
 const build_zon = @import("build.zig.zon");
 const Translator = @import("translate_c").Translator;
 
+const Backend = enum { embedded, zgsld, greetd };
+
 pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    const embed_daemon = b.option(bool, "embed-daemon", "Embed the ZGSLD daemon") orelse true;
-    const x11_support = b.option(bool, "x11", "Enable X11 session support") orelse true;
-    const truecolor_support = b.option(bool, "truecolor-support", "Enable truecolor support") orelse true;
+    const backend = b.option(
+        Backend,
+        "backend",
+        "Select the daemon backend (default: embedded)",
+    ) orelse .embedded;
+    const x11_support = b.option(
+        bool,
+        "x11",
+        "Enable X11 session support (default: true)",
+    ) orelse true;
+    const truecolor_support = b.option(
+        bool,
+        "truecolor-support",
+        "Enable truecolor support (default: true)",
+    ) orelse true;
     const man_pages = b.option(
         enum { auto, enabled, disabled },
         "man-pages",
@@ -16,8 +30,8 @@ pub fn build(b: *std.Build) !void {
     ) orelse .auto;
 
     const options = b.addOptions();
-    options.addOption(bool, "embed_daemon", embed_daemon);
-    options.addOption(bool, "x11_support", x11_support);
+    options.addOption(Backend, "backend", backend);
+    options.addOption(bool, "x11_support", backend != .greetd and x11_support);
     options.addOption(bool, "truecolor_support", truecolor_support);
 
     const sem_ver = try std.SemanticVersion.parse(build_zon.version);
@@ -36,7 +50,7 @@ pub fn build(b: *std.Build) !void {
     const zgsld = b.dependency("zgsld", .{
         .target = target,
         .optimize = optimize,
-        .embed_daemon = embed_daemon,
+        .embed_daemon = backend == .embedded,
         .x11 = x11_support,
     });
 
@@ -67,10 +81,25 @@ pub fn build(b: *std.Build) !void {
             .{ .name = "termbox2", .module = termbox2.module("termbox2") },
         },
     });
-    if (embed_daemon) {
-        const toml = try b.dependencyLazy("toml", .{ .target = target, .optimize = optimize });
-        tily_mod.addImport("toml", toml.module("toml"));
+
+    switch (backend) {
+        .embedded => {
+            const toml = try b.dependencyLazy("toml", .{ .target = target, .optimize = optimize });
+            tily_mod.addImport("toml", toml.module("toml"));
+        },
+        .greetd => {
+            const greetd = try b.dependencyLazy("zgsld_greetd", .{
+                .target = target,
+                .optimize = optimize,
+                .external_zgsld = true,
+            });
+            const greetd_mod = greetd.module("zgsld_greetd");
+            greetd_mod.addImport("greeter", zgsld.module("greeter"));
+            tily_mod.addImport("zgsld_greetd", greetd_mod);
+        },
+        else => {},
     }
+
     if (target.result.os.tag == .freebsd) {
         tily_mod.linkSystemLibrary("intl", .{ .use_pkg_config = .no });
     }
@@ -99,7 +128,7 @@ pub fn build(b: *std.Build) !void {
 
     if (man_pages != .disabled) {
         if (b.findProgram(.{ .names = &.{"scdoc"} })) |program| {
-            const man_section = if (embed_daemon) "8" else "1";
+            const man_section = if (backend == .embedded) "8" else "1";
             const man_name = b.fmt("{s}.{s}", .{ exe.name, man_section });
             const scdoc = b.addSystemCommand(&.{program});
             scdoc.setStdIn(.{ .lazy_path = b.path(b.fmt("man/{s}.scd", .{man_name})) });
