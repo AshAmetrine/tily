@@ -50,6 +50,15 @@ pub const scope: Scope = .{
                 "Pass ``nil`` to restore the built-in interface.",
         },
         .{
+            .name = "text_width",
+            .callback = .{ .plain = textWidth },
+            .signature = .{ .function = .{
+                .params = &.{.{ .name = "text", .type = "string" }},
+                .returns = &.{"integer"},
+            } },
+            .doc = "Returns the width of the text in columns.",
+        },
+        .{
             .name = "collisions",
             .callback = .withGreeter(collisions),
             .signature = .{ .function = .{ .returns = &.{"Rect[]"} } },
@@ -478,6 +487,13 @@ fn set(lua: *Lua, greeter: *Greeter) i32 {
     }
     state.set(Interface.finish(lua, greeter.lua.state, components), .replace);
     return 0;
+}
+
+fn textWidth(lua: *Lua) i32 {
+    const width = terminal.textWidth(lua.checkString(1)) catch
+        lua.raiseErrorStr("tily.ui.text_width: invalid UTF-8", .{});
+    lua.pushInteger(@intCast(width));
+    return 1;
 }
 
 fn collisions(lua: *Lua, greeter: *Greeter) i32 {

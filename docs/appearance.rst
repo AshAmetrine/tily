@@ -275,6 +275,8 @@ To move a marker across the top of the screen:
    :members:
    :undoc-members:
 
+.. lua:autofunction:: tily.ui.text_width
+
 .. lua:autofunction:: tily.ui.collisions
 
 .. lua:autoclass:: tily.ui.AddOptions

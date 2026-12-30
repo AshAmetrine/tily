@@ -32,6 +32,22 @@ pub fn decodeUtf8(text: []const u8) ?struct { codepoint: u21, len: u3 } {
     return .{ .codepoint = codepoint, .len = len };
 }
 
+fn codepointWidth(ch: u21) u2 {
+    const width = tb.wcwidth(ch);
+    return if (width < 0) 1 else @intCast(width);
+}
+
+pub fn textWidth(text: []const u8) !usize {
+    const view = try std.unicode.Utf8View.init(text);
+    var iter = view.iterator();
+    var cols: usize = 0;
+    while (iter.nextCodepoint()) |ch| {
+        if (ch == '\n' or ch == 0) break;
+        cols += codepointWidth(ch);
+    }
+    return cols;
+}
+
 const ClippedLine = struct {
     text: []const u8,
     width: u31,
@@ -45,8 +61,7 @@ pub fn clipLine(text: []const u8, columns: u31) !ClippedLine {
     var end: usize = 0;
     while (iter.nextCodepoint()) |ch| {
         if (ch == '\n' or ch == 0 or iter.i >= print_buffer_size) break;
-        const width = tb.wcwidth(ch);
-        const cell_width: u31 = if (width < 0) 1 else @intCast(width);
+        const cell_width = codepointWidth(ch);
         if (cell_width > columns - cols) break;
         cols += cell_width;
         end = iter.i;
