@@ -13,6 +13,7 @@ const locale = @import("locale.zig");
 const Login = @import("Login.zig");
 const Fields = Login.Fields;
 const GreeterConfig = @import("Config.zig");
+const desktop = @import("desktop.zig");
 
 const Connector = switch (build_options.backend) {
     .embedded, .zgsld => zgsld.Connector.Zgsld,
@@ -286,7 +287,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
         });
     }
     if (config.username.mode == .picker) accounts = try loadUsers(init.io, &fields, preview);
-    sessions = try loadSessions(init.io, arena, &fields, connection, &config);
+    sessions = try loadSessions(init, &fields, connection, &config);
     try fields.restoreLastLogin();
 
     var incoming: Login.EventBuffer = undefined;
@@ -355,16 +356,24 @@ fn loadUsers(io: std.Io, fields: *Fields, preview: bool) !?zgsld.users.UserList 
 }
 
 fn loadSessions(
-    io: std.Io,
-    arena: std.mem.Allocator,
+    init: std.process.Init,
     fields: *Fields,
     connection: *zgsld.ipc.Connection,
     config: *const GreeterConfig,
 ) !?zgsld.ipc.SessionList {
     const allocator = fields.allocator;
-    const result = connection.listSessions(io, allocator);
+    const arena = init.arena.allocator();
+    const result = connection.listSessions(init.io, allocator);
     var sessions: ?zgsld.ipc.SessionList = result catch |err| switch (err) {
-        error.DesktopSessionsUnsupported => null,
+        error.DesktopSessionsUnsupported => blk: {
+            if (connection.capabilities.custom_sessions == null) return null;
+
+            const desktop_sessions = try desktop.listSessions(arena, init.io, init.environ_map);
+            for (desktop_sessions) |session| {
+                try fields.sessions.append(allocator, .fromEntry(session));
+            }
+            break :blk null;
+        },
         error.SessionListFailed => blk: {
             try fields.addError(locale.mark("Unable to list sessions"));
             break :blk null;
@@ -375,28 +384,15 @@ fn loadSessions(
 
     if (sessions) |list| {
         for (list.items) |session| {
-            try fields.sessions.append(allocator, .{
-                .id = try std.mem.concat(arena, u8, &.{ "desktop:", session.id }),
-                .request = .{ .desktop = session.id },
-                .kind = session.kind,
-                .label = .{ .literal = session.name },
-            });
+            try fields.sessions.append(allocator, .fromDaemon(session));
         }
     }
 
     const custom = connection.capabilities.custom_sessions orelse return sessions;
-    if (config.show_shell) try fields.sessions.append(allocator, Fields.Session.shell);
+    if (config.show_shell) try fields.sessions.append(allocator, Login.Session.shell);
     for (config.sessions) |session| {
         if (session.type == .x11 and !custom.x11) continue;
-        try fields.sessions.append(allocator, .{
-            .id = try std.mem.concat(arena, u8, &.{ "custom:", session.id }),
-            .request = .{ .custom = .{
-                .session_type = if (session.type == .x11) .x11 else .command,
-                .argv = session.argv,
-            } },
-            .kind = session.type,
-            .label = .{ .literal = session.label orelse session.id },
-        });
+        try fields.sessions.append(allocator, .fromConfig(session));
     }
     return sessions;
 }

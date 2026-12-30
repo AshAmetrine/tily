@@ -1,8 +1,8 @@
 {
-  "zgsld-0.3.0-Q_79al4nBAClQZVJhOU89GOVWAaFCCJolWjTeUDstfSV": {
+  "zgsld-0.3.0-Q_79ahIoBACe-7sCdR-25N7V6MVfrLtpD0-j94Wt2nvo": {
     "name": "zgsld",
-    "url": "git+https://github.com/ashametrine/zgsld#20f30e53ff5e410dc624b69e4cc4a2896418b6f8",
-    "hash": "sha256-Qdc25s4ADmU0+rAEEiEHXk7BVuFz1ojI3mNBC3JMAI8="
+    "url": "git+https://github.com/ashametrine/zgsld#d702b122ee8c4570fc00057026d4498c7364f800",
+    "hash": "sha256-yt2/YmuV/STTlGRhyoB/crSIu51ptf3PRzxJt87ISFk="
   },
   "clap-0.12.0-oBajB4XpAQCF1WRKnD5KOKPsnwwT_NNdAJ7Ww3irYJac": {
     "name": "clap",
@@ -78,6 +78,11 @@
     "name": "zgsld_greetd",
     "url": "git+https://github.com/ashametrine/zgsld-greetd#24929b97ed6adaeee113e317761027b6807a66e4",
     "hash": "sha256-pl8xDnb87RG5MDg6gW4sSdrBJGNatkW+ZlKJGA4X0pA="
+  },
+  "zgsld-0.3.0-Q_79al4nBAClQZVJhOU89GOVWAaFCCJolWjTeUDstfSV": {
+    "name": "zgsld",
+    "url": "git+https://github.com/ashametrine/zgsld#20f30e53ff5e410dc624b69e4cc4a2896418b6f8",
+    "hash": "sha256-Qdc25s4ADmU0+rAEEiEHXk7BVuFz1ojI3mNBC3JMAI8="
   },
   "toml-0.3.0-bV14BUyoAQDjO4qvfMqxgdrsre4W1AlH7gvwpO4o9sA9": {
     "name": "toml",

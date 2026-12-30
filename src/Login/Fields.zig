@@ -1,6 +1,5 @@
 const std = @import("std");
 const tb = @import("termbox2");
-const ipc = @import("zgsld").ipc;
 const Key = tb.Event.Key;
 const Config = @import("../Config.zig");
 const Login = @import("../Login.zig");
@@ -16,7 +15,7 @@ pub const response_capacity = 512;
 allocator: std.mem.Allocator,
 opts: Options,
 info_line: InfoLine = .{},
-sessions: ListCursor(Session) = .{ .wrap = true },
+sessions: ListCursor(Login.Session) = .{ .wrap = true },
 users: ListCursor(UserChoice) = .{ .wrap = true },
 cache: Login.Cache = .{},
 session_overridden: bool = false,
@@ -27,41 +26,6 @@ response: Input,
 editing_other_user: bool = false,
 focus: ?Field = .username,
 keymap: ?usize = null,
-
-pub const Session = struct {
-    id: []const u8,
-    request: ipc.SessionRequest,
-    kind: ipc.DesktopSession.Kind,
-    label: union(enum) { literal: []const u8, msgid: [:0]const u8 },
-
-    // ZGSLD sets SHELL and HOME for the authenticated account before running argv.
-    pub const shell: Session = .{
-        .id = "shell",
-        .kind = .tty,
-        // TRANSLATORS: Session that opens the user's login shell.
-        .label = .{ .msgid = locale.mark("Shell") },
-        .request = .{ .custom = .{
-            .session_type = .command,
-            .argv = &.{ "/bin/sh", "-c", "exec \"${SHELL:-/bin/sh}\" -l" },
-        } },
-    };
-
-    pub fn text(self: Session) []const u8 {
-        return switch (self.label) {
-            .literal => |label| label,
-            .msgid => |msgid| locale.gettext(msgid),
-        };
-    }
-
-    pub fn kindLabel(kind: ipc.DesktopSession.Kind) []const u8 {
-        return switch (kind) {
-            .wayland => "Wayland",
-            .x11 => "X11",
-            // TRANSLATORS: Session type label for shell and other terminal sessions.
-            .tty => locale.gettext("Other"),
-        };
-    }
-};
 
 pub const UserChoice = union(enum) {
     account: []const u8,
@@ -184,15 +148,13 @@ fn restoreSession(self: *Fields, username: ?[]const u8) void {
 
     for (self.sessions.list.items, 0..) |session, i| {
         if (remembered) |id| {
-            if (std.mem.eql(u8, session.id, id)) {
+            if (session.id.eql(id)) {
                 self.sessions.idx = i;
                 return;
             }
         }
         if (self.opts.default_session) |id| {
-            if (session.request == .desktop and std.mem.eql(u8, session.request.desktop, id)) {
-                self.sessions.idx = i;
-            }
+            if (session.id.eql(.{ .desktop = id })) self.sessions.idx = i;
         }
     }
 }

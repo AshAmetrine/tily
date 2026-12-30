@@ -65,7 +65,7 @@ pub fn run(self: *EventLoop) !void {
     }
 }
 
-fn saveSelection(self: *EventLoop, user: []const u8, session: []const u8) void {
+fn saveSelection(self: *EventLoop, user: []const u8, session: Login.Session.Id) void {
     const dir = self.state_dir orelse return;
     const login = self.login;
     Login.Cache.save(dir, login.io, login.allocator, user, session) catch |err| {

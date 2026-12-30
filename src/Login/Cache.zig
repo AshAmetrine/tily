@@ -1,4 +1,5 @@
 const std = @import("std");
+const Session = @import("Session.zig");
 
 const Cache = @This();
 
@@ -6,7 +7,7 @@ pub const directory = "/var/lib/tily";
 const filename = "state.json";
 
 last_user: ?[]const u8 = null,
-sessions: std.json.ArrayHashMap([]const u8) = .{},
+sessions: std.json.ArrayHashMap(Session.Id) = .{},
 
 /// The returned cache borrows from the arena.
 pub fn load(dir: std.Io.Dir, io: std.Io, arena: std.mem.Allocator) !Cache {
@@ -28,7 +29,7 @@ pub fn save(
     io: std.Io,
     allocator: std.mem.Allocator,
     username: []const u8,
-    session: []const u8,
+    session: Session.Id,
 ) !void {
     // Keep the lock on a separate file so it survives replacement of state.json.
     const lock = try dir.createFile(io, "state.lock", .{

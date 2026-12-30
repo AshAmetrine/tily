@@ -6,6 +6,7 @@ const locale = @import("locale.zig");
 pub const Cache = @import("Login/Cache.zig");
 pub const Fields = @import("Login/Fields.zig");
 pub const Input = @import("Login/Input.zig");
+pub const Session = @import("Login/Session.zig");
 const terminal = @import("terminal.zig");
 
 const Login = @This();
@@ -113,7 +114,7 @@ pub const Update = union(enum) {
     auth_failed,
     authenticated,
     /// Borrows the username and session ID.
-    accepted: ?struct { user: []const u8, session: []const u8 },
+    accepted: ?struct { user: []const u8, session: Session.Id },
 };
 
 pub fn update(self: *Login, now_ms: i64) !Update {
@@ -321,11 +322,7 @@ pub fn startSession(self: *Login) !void {
         const session = self.fields.sessions.current().?;
         self.state = .{ .retry_session = attempt.user };
         if (session.request == .custom) {
-            const env: ipc.Event = .{ .set_session_env = .{
-                .key = "XDG_SESSION_TYPE",
-                .value = @tagName(session.kind),
-            } };
-            self.send(env) catch |err| return self.sendFailed(err);
+            self.setSessionEnv(session) catch |err| return self.sendFailed(err);
         }
         request = session.request;
     }
@@ -333,6 +330,22 @@ pub fn startSession(self: *Login) !void {
     self.send(.{ .start_session = request }) catch |err| return self.sendFailed(err);
     self.state = .{ .starting = attempt };
     self.fields.setFocus(null);
+}
+
+fn setSessionEnv(self: *const Login, session: Session) !void {
+    try self.send(.{ .set_session_env = .{
+        .key = "XDG_SESSION_TYPE",
+        .value = @tagName(session.kind),
+    } });
+    if (session.id != .desktop) return;
+    try self.send(.{ .set_session_env = .{
+        .key = "XDG_SESSION_DESKTOP",
+        .value = session.id.desktop,
+    } });
+    try self.send(.{ .set_session_env = .{
+        .key = "XDG_CURRENT_DESKTOP",
+        .value = session.desktop_names,
+    } });
 }
 
 fn send(self: *const Login, event: ipc.Event) !void {

@@ -4,8 +4,9 @@ const ipc = @import("zgsld").ipc;
 const locale = @import("../locale.zig");
 const terminal = @import("../terminal.zig");
 const Rect = terminal.Rect;
-const Fields = @import("../Login.zig").Fields;
-const Session = Fields.Session;
+const Login = @import("../Login.zig");
+const Fields = Login.Fields;
+const Session = Login.Session;
 const Layout = @import("Layout.zig");
 const View = @import("View.zig");
 
