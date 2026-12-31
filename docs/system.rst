@@ -10,7 +10,7 @@ To increase the screen brightness with ``F7``:
 
 .. code-block:: lua
 
-   tily.keymap.set("F7", function()
+   tily.keymap.set("default", "<F7>", function()
        tily.cmd.spawn({ "brightnessctl", "set", "+10%" })
    end, { desc = "Brightness up" })
 

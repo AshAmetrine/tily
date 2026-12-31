@@ -65,11 +65,6 @@ fn writeFunction(
         });
     }
     for (signature.returns) |result| try writer.print("---@return {s}\n", .{result});
-    for (signature.overloads) |overload| {
-        try writer.writeAll("---@overload ");
-        try writeFunctionType(writer, overload);
-        try writer.writeByte('\n');
-    }
     try writer.print("function {s}.{s}(", .{ path, name });
     for (signature.params, 0..) |param, index| {
         if (index != 0) try writer.writeAll(", ");

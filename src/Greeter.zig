@@ -39,6 +39,8 @@ pub const Options = struct {
 pub fn init(allocator: std.mem.Allocator, io: std.Io) !Greeter {
     var lua = try Lua.init(allocator);
     errdefer lua.deinit();
+    var keymaps = try Lua.keymap.State.init(allocator, lua.state);
+    errdefer keymaps.deinit();
 
     return .{
         .arena = .init(allocator),
@@ -48,7 +50,7 @@ pub fn init(allocator: std.mem.Allocator, io: std.Io) !Greeter {
         .battery = .init(allocator),
         .animations = .{ .io = io },
         .ui = try .init(allocator, lua.state),
-        .keymaps = .{ .allocator = allocator },
+        .keymaps = keymaps,
         .timers = .{ .allocator = allocator },
     };
 }
@@ -100,10 +102,20 @@ pub fn needsTick(self: *const Greeter) bool {
     return self.animations.isRunning() or self.ui.needsTick();
 }
 
-pub fn inputRoute(self: *const Greeter) Lua.keymap.State.Route {
+fn keymapRoute(self: *const Greeter) Lua.keymap.State.Route {
     const login = if (self.ui.hidden) null else self.login;
-    const fields = if (login) |active| active.inputFields() else null;
+    const fields = if (login) |active| active.fields else null;
     return self.keymaps.route(fields, self.animations.keyboard_focus);
+}
+
+pub fn inputRoute(self: *const Greeter) Lua.keymap.State.Route {
+    const route = self.keymapRoute();
+    if (route.fields == null) return route;
+    const login = self.login.?;
+    const fields = login.inputFields() orelse return .{};
+    // Escape can still cancel authentication between prompts.
+    if (login.isWaitingForPrompt()) return .{ .fields = fields };
+    return route;
 }
 
 fn escape(self: *Greeter) bool {
@@ -138,7 +150,7 @@ pub fn setAnimationFocus(self: *Greeter, focus: ?Lua.animation.Focus) void {
 }
 
 pub fn activeKeymapIndex(self: *const Greeter) ?usize {
-    const route = self.inputRoute();
+    const route = self.keymapRoute();
     const mode = route.mode orelse return null;
     return mode.index;
 }

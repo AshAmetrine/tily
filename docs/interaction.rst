@@ -6,23 +6,24 @@ tily.keymap
 
 .. lua:autofunction:: tily.keymap.set
 
-Global keybindings are limited to ``F1``-``F12``.
+Only the active mode handles keybindings. The built-in ``default`` mode
+accepts text input. Other modes have their own independent bindings.
 
 To cycle through animations with ``F2``:
 
 .. code-block:: lua
 
-   tily.keymap.set("F2", tily.animation.next, { desc = "Next animation" })
+   tily.keymap.set("default", "<F2>", tily.animation.next, { desc = "Next animation" })
 
 .. lua:autofunction:: tily.keymap.register
 
 .. lua:autofunction:: tily.keymap.select
 
 ``navigation``
-   The mode used when selecting a user or session.
+   The mode used when selecting a user or session. Defaults to ``default``.
 
 ``exclusive``
-   Disables global keybindings and login controls while the selected mode is active.
+   Disables login controls while the selected mode is active.
    Pass ``nil`` to ``tily.keymap.select()`` to restore normal input.
 
 To bind ``Ctrl+U`` to delete everything before the cursor:
@@ -35,10 +36,16 @@ To bind ``Ctrl+U`` to delete everything before the cursor:
 
 .. lua:autofunction:: tily.keymap.get
 
+Pass the handle back to ``tily.keymap.select()`` to restore the mode and
+its ``exclusive`` setting.
+
+.. lua:autoclass:: tily.keymap.Handle
+   :members:
+   :undoc-members:
+
 .. lua:autofunction:: tily.keymap.bindings
 
-Global bindings have no ``mode`` field and appear first, in order from
-``F1`` to ``F12``. Modes and their bindings follow in registration order.
+Modes and their bindings appear in registration order.
 
 .. lua:autoclass:: tily.keymap.Binding
    :members:
@@ -141,8 +148,8 @@ the timer with ``F2`` and ``F3``:
 
    local timer = tily.timer.interval(5000, tily.animation.next)
 
-   tily.keymap.set("F2", function() timer:stop() end, { desc = "Stop cycling" })
-   tily.keymap.set("F3", function() timer:start() end, { desc = "Start cycling" })
+   tily.keymap.set("default", "<F2>", function() timer:stop() end, { desc = "Stop cycling" })
+   tily.keymap.set("default", "<F3>", function() timer:start() end, { desc = "Start cycling" })
 
 tily.idle
 ---------

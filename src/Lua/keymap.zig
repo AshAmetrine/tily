@@ -11,31 +11,37 @@ const terminal = @import("../terminal.zig");
 
 const EventKey = tb.Event.Key;
 
-pub const Key = enum(u21) {
-    F1 = EventKey.f1,
-    F2 = EventKey.f2,
-    F3 = EventKey.f3,
-    F4 = EventKey.f4,
-    F5 = EventKey.f5,
-    F6 = EventKey.f6,
-    F7 = EventKey.f7,
-    F8 = EventKey.f8,
-    F9 = EventKey.f9,
-    F10 = EventKey.f10,
-    F11 = EventKey.f11,
-    F12 = EventKey.f12,
-};
-
 const Binding = struct {
     callback: i32,
-    sequence: ?[]const u8 = null,
+    sequence: []const u8,
     desc: ?[]const u8 = null,
 };
 
 const BindingInfo = struct {
     key: []const u8,
-    mode: ?[]const u8,
+    mode: []const u8,
     desc: ?[]const u8,
+};
+
+const Handle = struct {
+    const metatable = "tily.keymap.Handle";
+
+    mode: usize,
+    exclusive: bool,
+    name: []const u8,
+    label: ?[]const u8,
+
+    fn index(lua: *Lua) i32 {
+        const handle = lua.checkUserdata(Handle, 1, metatable);
+        if (lua.typeOf(2) != .string) return 0;
+        const key = lua.toString(2) catch unreachable;
+        if (std.mem.eql(u8, key, "name")) {
+            stack.pushValue(lua, handle.name);
+        } else if (std.mem.eql(u8, key, "label")) {
+            stack.pushValue(lua, handle.label);
+        } else return 0;
+        return 1;
+    }
 };
 
 const Map = struct {
@@ -44,6 +50,8 @@ const Map = struct {
     label: ?[]const u8,
     text_input: bool,
     has_alt: bool = false,
+    handle: ?i32 = null,
+    exclusive_handle: ?i32 = null,
 
     // Each entry's index identifies a trie node. Only leaves have callbacks.
     bindings: std.array_hash_map.Auto(Edge, ?Binding) = .empty,
@@ -86,17 +94,27 @@ pub const State = struct {
     const Prefix = struct { mode: Mode, node: usize };
 
     allocator: std.mem.Allocator,
-    global: std.EnumArray(Key, ?Binding) = .initFill(null),
     maps: std.array_hash_map.String(Map) = .empty,
     initial: ?usize = null,
     navigation: ?usize = null,
     exclusive: ?usize = null,
     pending: ?Prefix = null,
 
+    pub fn init(allocator: std.mem.Allocator, lua: *Lua) !State {
+        try lua.newMetatable(Handle.metatable);
+        lua.pushFunction(zlua.wrap(Handle.index));
+        lua.setField(-2, "__index");
+        lua.pushBoolean(false);
+        lua.setField(-2, "__metatable");
+        lua.pop(1);
+
+        var self: State = .{ .allocator = allocator };
+        errdefer self.deinit();
+        try self.register("default", null, true);
+        return self;
+    }
+
     pub fn deinit(self: *State) void {
-        for (self.global.values) |slot| {
-            if (slot) |binding| self.freeBinding(binding);
-        }
         for (self.maps.keys(), self.maps.values()) |name, *map| {
             self.allocator.free(name);
             if (map.label) |label| self.allocator.free(label);
@@ -121,23 +139,20 @@ pub const State = struct {
 
     fn bind(
         self: *State,
-        mode: ?usize,
-        name: [:0]const u8,
+        mode: usize,
+        name: []const u8,
         callback: i32,
         desc: ?[]const u8,
     ) !?i32 {
-        var binding: Binding = .{ .callback = callback };
-        errdefer self.freeBinding(binding);
-
         // Normalised keys cannot distinguish aliases such as <Tab> and <C-i>.
-        if (mode != null) binding.sequence = try self.allocator.dupe(u8, name);
+        var binding: Binding = .{
+            .callback = callback,
+            .sequence = try self.allocator.dupe(u8, name),
+        };
+        errdefer self.freeBinding(binding);
         if (desc) |value| binding.desc = try self.allocator.dupe(u8, value);
 
-        const slot = if (mode) |index|
-            try self.maps.values()[index].bind(self.allocator, name)
-        else
-            self.global.getPtr(std.meta.stringToEnum(Key, name) orelse
-                return error.InvalidFunctionKey);
+        const slot = try self.maps.values()[mode].bind(self.allocator, name);
         const previous = slot.*;
         slot.* = binding;
         if (previous) |old| {
@@ -148,15 +163,8 @@ pub const State = struct {
     }
 
     fn freeBinding(self: *State, binding: Binding) void {
-        if (binding.sequence) |keys| self.allocator.free(keys);
+        self.allocator.free(binding.sequence);
         if (binding.desc) |desc| self.allocator.free(desc);
-    }
-
-    fn globalCallback(self: *const State, key: EventKey) ?i32 {
-        if (!std.meta.eql(key.mods, EventKey.Modifiers{})) return null;
-        const global = std.enums.fromInt(Key, key.codepoint) orelse return null;
-        const binding = self.global.get(global) orelse return null;
-        return binding.callback;
     }
 
     pub fn resetPrefix(self: *State) void {
@@ -182,12 +190,8 @@ pub const State = struct {
     const Match = union(enum) { callback: i32, consumed, unbound };
 
     pub fn match(self: *State, target: Route, key: EventKey) Match {
-        // Global and unbound keys also consume the pending prefix.
         const prefix = self.pending;
         self.resetPrefix();
-        if (!target.exclusive) {
-            if (self.globalCallback(key)) |ref| return .{ .callback = ref };
-        }
         const active = target.mode orelse return if (target.exclusive) .consumed else .unbound;
         const map = &self.maps.values()[active.index];
         if (self.findNode(active, key, prefix)) |node| {
@@ -228,7 +232,8 @@ pub const State = struct {
             return target;
         }
         const login = fields orelse return .{};
-        const index = self.loginMode(login) orelse return .{ .fields = login };
+        // init registers the default mode first.
+        const index = self.loginMode(login) orelse 0;
         return .{
             .fields = login,
             .mode = .{ .target = .{ .login = login.focus }, .index = index },
@@ -236,13 +241,19 @@ pub const State = struct {
     }
 
     pub fn loginMode(self: *const State, fields: *Fields) ?usize {
-        if (fields.focusedInput() == null) return self.navigation;
+        if (fields.focusedInput() == null and !fields.had_input_focus) return self.navigation;
         return fields.keymap orelse self.initial;
     }
 };
 
 pub const scope: Scope = .{
-    .types = &.{.{ .name = "Binding", .definition = .{ .zig = BindingInfo } }},
+    .types = &.{
+        .{ .name = "Binding", .definition = .{ .zig = BindingInfo } },
+        .{ .name = "Handle", .definition = .{ .fields = &.{
+            .{ .name = "name", .signature = "string" },
+            .{ .name = "label", .signature = "string?" },
+        } } },
+    },
     .exports = &.{
         .{
             .name = "register",
@@ -264,7 +275,7 @@ pub const scope: Scope = .{
             .callback = .withGreeter(select),
             .signature = .{ .function = .{
                 .params = &.{
-                    .{ .name = "mode", .type = "string?" },
+                    .{ .name = "mode", .type = "string|tily.keymap.Handle|nil" },
                     .{
                         .name = "opts",
                         .type = "{ navigation?: string, exclusive?: boolean }",
@@ -272,35 +283,28 @@ pub const scope: Scope = .{
                     },
                 },
             } },
-            .doc = "Selects a keymap mode.",
+            .doc = "Selects a mode by name or restores a saved keymap handle.",
         },
         .{
             .name = "get",
             .callback = .withGreeter(get),
             .signature = .{ .function = .{
-                .returns = &.{ "string?", "string?" },
+                .returns = &.{"tily.keymap.Handle?"},
             } },
-            .doc = "Returns the active mode name and its optional display label.",
+            .doc = "Returns the active keymap handle, or ``nil`` if no mode is active.",
         },
         .{
             .name = "set",
             .callback = .withGreeter(set),
             .signature = .{ .function = .{
                 .params = &.{
+                    .{ .name = "mode", .type = "string|string[]" },
                     .{ .name = "key", .type = "string" },
                     .{ .name = "callback", .type = "fun()" },
                     .{ .name = "opts", .type = "{ desc?: string }", .optional = true },
                 },
-                .overloads = &.{.{
-                    .params = &.{
-                        .{ .name = "mode", .type = "string" },
-                        .{ .name = "key", .type = "string" },
-                        .{ .name = "callback", .type = "fun()" },
-                        .{ .name = "opts", .type = "{ desc?: string }", .optional = true },
-                    },
-                }},
             } },
-            .doc = "Sets or replaces a keybinding.",
+            .doc = "Sets or replaces a keybinding in one or more modes.",
         },
         .{
             .name = "bindings",
@@ -348,21 +352,11 @@ fn listBindings(lua: *Lua, greeter: *Greeter) i32 {
     const state = &greeter.keymaps;
     lua.createTable(0, 0);
     var index: i32 = 1;
-    for (std.enums.values(Key)) |key| {
-        const binding = state.global.get(key) orelse continue;
-        stack.pushValue(lua, BindingInfo{
-            .key = @tagName(key),
-            .mode = null,
-            .desc = binding.desc,
-        });
-        lua.setIndexRaw(-2, index);
-        index += 1;
-    }
     for (state.maps.keys(), state.maps.values()) |name, map| {
         for (map.bindings.values()) |slot| {
             const binding = slot orelse continue;
             stack.pushValue(lua, BindingInfo{
-                .key = binding.sequence.?,
+                .key = binding.sequence,
                 .mode = name,
                 .desc = binding.desc,
             });
@@ -375,10 +369,29 @@ fn listBindings(lua: *Lua, greeter: *Greeter) i32 {
 
 fn get(lua: *Lua, greeter: *Greeter) i32 {
     const state = &greeter.keymaps;
-    const active = greeter.activeKeymapIndex();
-    stack.pushValue(lua, if (active) |i| state.maps.keys()[i] else null);
-    stack.pushValue(lua, if (active) |i| state.modeLabel(i) else null);
-    return 2;
+    const mode = greeter.activeKeymapIndex() orelse {
+        lua.pushNil();
+        return 1;
+    };
+    const map = &state.maps.values()[mode];
+    const exclusive = state.exclusive != null;
+    const ref = if (exclusive) &map.exclusive_handle else &map.handle;
+    if (ref.*) |id| {
+        greeter.lua.pushRef(id);
+        return 1;
+    }
+
+    const handle = lua.newUserdata(Handle);
+    handle.* = .{
+        .mode = mode,
+        .exclusive = exclusive,
+        .name = state.maps.keys()[mode],
+        .label = map.label,
+    };
+    _ = lua.getMetatableRegistry(Handle.metatable);
+    lua.setMetatable(-2);
+    ref.* = stack.refValue(lua, -1);
+    return 1;
 }
 
 fn select(lua: *Lua, greeter: *Greeter) i32 {
@@ -388,40 +401,48 @@ fn select(lua: *Lua, greeter: *Greeter) i32 {
         state.exclusive = null;
         return 0;
     }
-    const mode = state.getIndex(readName(lua, 1)) orelse
-        lua.raiseErrorStr("unknown keymap mode", .{});
+    const restoring = lua.typeOf(1) == .userdata;
+    const mode = if (restoring) blk: {
+        if (lua.getTop() > 1) lua.raiseErrorStr("keymap options require a mode name", .{});
+        const handle = lua.checkUserdata(Handle, 1, Handle.metatable);
+        if (handle.exclusive) {
+            state.exclusive = handle.mode;
+            return 0;
+        }
+        break :blk handle.mode;
+    } else readMode(lua, state, 1);
     if (lua.typeOf(2) == .table and stack.boolField(lua, 2, "exclusive")) {
         state.exclusive = mode;
         return 0;
     }
+    if (greeter.lua.phase != .startup and greeter.lua.phase != .event) {
+        lua.raiseErrorStr("tily.keymap.select is unavailable in this context", .{});
+    }
+    if (restoring) state.exclusive = null;
     if (greeter.lua.phase == .startup) {
         switch (lua.typeOf(2)) {
             .none, .nil => {},
             .table => {
                 if (stack.getRawField(lua, 2, "navigation") != .nil) {
-                    const name = readName(lua, -1);
-                    state.navigation = state.getIndex(name) orelse
-                        lua.raiseErrorStr("unknown navigation keymap", .{});
+                    state.navigation = readMode(lua, state, -1);
                 }
                 lua.pop(1);
             },
             else => lua.raiseErrorStr("keymap options must be a table", .{}),
         }
         state.initial = mode;
-    } else if (greeter.lua.phase == .event) {
+    } else {
         if (lua.getTop() > 1) lua.raiseErrorStr("keymap options require startup", .{});
+        // An exclusive callback has no login fields until normal input resumes.
+        const fields = if (restoring) greeter.inputRoute().fields else greeter.lua.focusedFields();
         if (greeter.animations.keyboard_focus) |*focus| {
             focus.keymap = mode;
-        } else if (greeter.lua.focusedFields()) |fields| {
-            fields.selectKeymap(mode);
-        }
-    } else {
-        lua.raiseErrorStr("tily.keymap.select is unavailable in this context", .{});
+        } else if (fields) |inputs| inputs.selectKeymap(mode);
     }
     return 0;
 }
 
-fn readName(lua: *Lua, index: i32) [:0]const u8 {
+fn readName(lua: *Lua, index: i32) []const u8 {
     if (lua.typeOf(index) != .string) lua.raiseErrorStr("expected a keymap name or key", .{});
     const name = lua.checkString(index);
     if (name.len == 0 or std.mem.findScalar(u8, name, 0) != null) {
@@ -430,35 +451,39 @@ fn readName(lua: *Lua, index: i32) [:0]const u8 {
     return name;
 }
 
+fn readMode(lua: *Lua, state: *const State, index: i32) usize {
+    return state.getIndex(readName(lua, index)) orelse
+        lua.raiseErrorStr("unknown keymap mode", .{});
+}
+
 fn set(lua: *Lua, greeter: *Greeter) i32 {
     _ = greeter.lua.requireStartup(lua, "tily.keymap.set");
     const state = &greeter.keymaps;
-    const mode = if (lua.typeOf(2) == .string)
-        state.getIndex(readName(lua, 1)) orelse
-            lua.raiseErrorStr("unknown keymap mode", .{})
-    else
-        null;
-    const callback_index: i32 = if (mode != null) 3 else 2;
-    if (lua.getTop() > callback_index + 1 or lua.typeOf(callback_index) != .function) {
-        lua.raiseErrorStr("expected a key and callback, optionally preceded by a mode", .{});
+    if (lua.getTop() > 4 or lua.typeOf(3) != .function) {
+        lua.raiseErrorStr("expected a mode, key and callback", .{});
     }
+    const name = readName(lua, 2);
+    const desc = readDescription(lua, 4);
+    const list = lua.typeOf(1) == .table;
+    const count = if (list) lua.lenRaw(1) else 1;
+    if (count == 0) lua.raiseErrorStr("expected a non-empty list of keymap modes", .{});
 
-    const name = readName(lua, callback_index - 1);
-    const desc = readDescription(lua, callback_index + 1);
-    const callback = stack.refValue(lua, callback_index);
-    const previous = state.bind(mode, name, callback, desc) catch |err| {
-        lua.unref(zlua.registry_index, callback);
-        switch (err) {
-            error.InvalidFunctionKey => lua.raiseErrorStr(
-                "tily.keymap.set: unknown function key '%s'",
-                .{name.ptr},
-            ),
-            error.InvalidKey => lua.raiseErrorStr("unknown keymap key", .{}),
-            error.AmbiguousPrefix => lua.raiseErrorStr("ambiguous keymap prefix", .{}),
-            error.OutOfMemory => lua.raiseErrorStr("unable to allocate key binding", .{}),
-        }
-    };
-    if (previous) |ref| lua.unref(zlua.registry_index, ref);
+    for (1..count + 1) |i| {
+        if (list) _ = lua.getIndexRaw(1, @intCast(i));
+        const mode = readMode(lua, state, if (list) -1 else 1);
+        if (list) lua.pop(1);
+
+        const callback = stack.refValue(lua, 3);
+        const previous = state.bind(mode, name, callback, desc) catch |err| {
+            lua.unref(zlua.registry_index, callback);
+            switch (err) {
+                error.InvalidKey => lua.raiseErrorStr("unknown keymap key", .{}),
+                error.AmbiguousPrefix => lua.raiseErrorStr("ambiguous keymap prefix", .{}),
+                error.OutOfMemory => lua.raiseErrorStr("unable to allocate key binding", .{}),
+            }
+        };
+        if (previous) |ref| lua.unref(zlua.registry_index, ref);
+    }
     return 0;
 }
 
@@ -556,8 +581,13 @@ fn normalize(event: EventKey) EventKey {
 }
 
 fn namedKey(name: []const u8) ?u21 {
-    if (std.meta.stringToEnum(Key, name)) |key| return @backingInt(key);
     const named = std.StaticStringMap(u21).initComptime(.{
+        .{ "F1", EventKey.f1 },       .{ "F2", EventKey.f2 },
+        .{ "F3", EventKey.f3 },       .{ "F4", EventKey.f4 },
+        .{ "F5", EventKey.f5 },       .{ "F6", EventKey.f6 },
+        .{ "F7", EventKey.f7 },       .{ "F8", EventKey.f8 },
+        .{ "F9", EventKey.f9 },       .{ "F10", EventKey.f10 },
+        .{ "F11", EventKey.f11 },     .{ "F12", EventKey.f12 },
         .{ "Esc", EventKey.escape },  .{ "CR", EventKey.enter },
         .{ "Enter", EventKey.enter }, .{ "BS", EventKey.backspace },
         .{ "Del", EventKey.delete },  .{ "Tab", EventKey.tab },

@@ -26,6 +26,7 @@ response: Input,
 editing_other_user: bool = false,
 focus: ?Field = .username,
 keymap: ?usize = null,
+had_input_focus: bool = false,
 
 pub const UserChoice = union(enum) {
     account: []const u8,
@@ -168,8 +169,10 @@ pub fn addError(self: *Fields, message: [:0]const u8) !void {
 
 pub fn setFocus(self: *Fields, field: ?Field) void {
     if (self.focus == field) return;
+    // Keep the current mode while waiting for the next login field.
+    self.had_input_focus = field == null and self.focusedInput() != null;
+    if (field != null) self.keymap = null;
     self.focus = field;
-    self.keymap = null;
 }
 
 pub fn selectKeymap(self: *Fields, mode: ?usize) void {
@@ -184,10 +187,10 @@ pub fn showPrompt(self: *Fields, text: []u8, echo: bool) void {
 
 pub fn clearPrompt(self: *Fields) void {
     const prompt = self.prompt orelse return;
+    if (self.focus == .prompt) self.setFocus(null);
     self.allocator.free(prompt.text);
     self.prompt = null;
     self.clearResponse();
-    if (self.focus == .prompt) self.setFocus(null);
 }
 
 pub const Username = struct {

@@ -109,7 +109,7 @@ fn draw(greeter: *Greeter, anim: *Animation, view: Ui.View) !bool {
         const layer: u8 = @intCast(index);
         if (!try animations.draw(greeter, anim, collisions, layer)) return false;
         const label = greeter.activeKeymapLabel();
-        if (!try ui.draw(&greeter.keymaps, label, view, layer)) return false;
+        if (!try ui.draw(label, view, layer)) return false;
     }
 
     if (animations.keyboard_focus != null or greeter.keymaps.exclusive != null) {

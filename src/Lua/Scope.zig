@@ -18,7 +18,6 @@ pub const Export = struct {
 pub const Function = struct {
     params: []const Param = &.{},
     returns: []const []const u8 = &.{},
-    overloads: []const Function = &.{},
 
     pub const Param = struct {
         name: []const u8,

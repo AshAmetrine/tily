@@ -6,7 +6,6 @@ const Fields = Login.Fields;
 const Rect = @import("terminal.zig").Rect;
 const Lua = @import("Lua.zig");
 const canvas = Lua.ui.canvas;
-const key_hints = Lua.ui.key_hints;
 const Keymaps = Lua.keymap.State;
 const log = std.log.scoped(.lua_ui);
 
@@ -17,13 +16,13 @@ pub const LoginBox = @import("Ui/LoginBox.zig");
 pub const layers = @import("Ui/layers.zig");
 
 pub const Component = struct {
-    kind: union(enum) { login_box, key_hints, script: Lua.ui.Component },
+    kind: union(enum) { login_box, script: Lua.ui.Component },
     layer: u8 = layers.foreground,
     refresh_interval_ms: ?u32 = null,
 };
 
 const Interface = Lua.ui.Interface;
-const defaults = [_]Component{ .{ .kind = .login_box }, .{ .kind = .key_hints } };
+const defaults = [_]Component{.{ .kind = .login_box }};
 
 pub const Snapshot = struct {
     interface: Interface,
@@ -89,7 +88,7 @@ pub fn layoutDue(self: *const Ui, now_ms: i64) bool {
     return now_ms >= layout_ms;
 }
 
-pub fn usesBuiltinInterface(self: *const Ui) bool {
+fn usesBuiltinInterface(self: *const Ui) bool {
     const items = self.active.items;
     return items.len != 0 and items[0].kind == .login_box;
 }
@@ -218,7 +217,7 @@ pub fn rebuild(
         if (!was_fallback) log.warn("unstable UI focus; using built-in layout", .{});
     }
 
-    try self.resolveAll(frame, defaults[0..1]);
+    try self.resolveAll(frame, &defaults);
     self.layout.fallback = true;
     _ = self.resolveFocus(keymaps, view.fields);
 }
@@ -232,10 +231,6 @@ fn resolveAll(
     for (items) |component| {
         const resolved: ?canvas.ResolvedLayout = switch (component.kind) {
             .login_box => self.login_box.resolve(frame.view, frame.box),
-            .key_hints => if (key_hints.hintRow(self.usesBuiltinInterface(), frame)) |row|
-                .{ .bounds = row }
-            else
-                null,
             .script => |item| item.resolve(frame) catch return self.disable(),
         };
         const layout = resolved orelse continue;
@@ -267,7 +262,6 @@ pub fn update(self: *Ui, screen: Rect, now_ms: i64) void {
 
 pub fn draw(
     self: *Ui,
-    keymaps: *const Keymaps,
     label: ?[]const u8,
     view: View,
     layer: u8,
@@ -276,23 +270,14 @@ pub fn draw(
     for (self.layout.entries.items) |*entry| {
         const component = entry.component;
         const layout = &entry.layout;
-        switch (component.kind) {
-            .login_box => {
-                if (layer == layers.scene) {
-                    try self.login_box.drawScene(layout.bounds);
-                }
-                if (layer == layers.foreground) {
-                    try self.login_box.drawForeground(view, layout.bounds, label);
-                }
-                continue;
-            },
-            .key_hints => {
-                if (layer == layers.foreground) {
-                    _ = try key_hints.drawHints(keymaps, layout.bounds, true);
-                }
-                continue;
-            },
-            .script => {},
+        if (component.kind == .login_box) {
+            if (layer == layers.scene) {
+                try self.login_box.drawScene(layout.bounds);
+            }
+            if (layer == layers.foreground) {
+                try self.login_box.drawForeground(view, layout.bounds, label);
+            }
+            continue;
         }
         for (std.enums.values(canvas.Pass)) |pass| {
             const pass_layer = switch (pass) {

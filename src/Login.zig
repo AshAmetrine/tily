@@ -107,6 +107,10 @@ pub fn inputFields(self: *const Login) ?*Fields {
     };
 }
 
+pub fn isWaitingForPrompt(self: *const Login) bool {
+    return self.state == .authenticating and self.fields.prompt == null;
+}
+
 pub const Update = union(enum) {
     unchanged,
     changed,
@@ -147,12 +151,12 @@ pub fn update(self: *Login, now_ms: i64) !Update {
 /// Returns true if the layout needs refreshing.
 pub fn handle(self: *Login, order: *const Fields.FieldList, key: Key) !bool {
     switch (self.state) {
-        .starting, .awaiting_session => return false,
         .authenticating, .retry_session => {
             if (key.matches(Key.escape, .{})) {
                 try self.cancel();
                 return true;
             }
+            if (self.isWaitingForPrompt()) return false;
             if (self.state == .retry_session and key.matches(Key.enter, .{})) {
                 try self.startSession();
                 return true;

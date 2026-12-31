@@ -24,8 +24,8 @@ To cycle through animations using ``F2`` and ``F3``:
 
 .. code-block:: lua
 
-   tily.keymap.set("F2", tily.animation.prev, { desc = "Previous animation" })
-   tily.keymap.set("F3", tily.animation.next, { desc = "Next animation" })
+   tily.keymap.set("default", "<F2>", tily.animation.prev, { desc = "Previous animation" })
+   tily.keymap.set("default", "<F3>", tily.animation.next, { desc = "Next animation" })
 
 To cycle through animations automatically every five seconds:
 
@@ -43,7 +43,7 @@ To pause or resume the current animation using ``F4``:
 
 .. code-block:: lua
 
-   tily.keymap.set("F4", function()
+   tily.keymap.set("default", "<F4>", function()
        if tily.animation.is_paused() then
            tily.animation.resume()
        else
@@ -69,7 +69,7 @@ Anonymous animations are excluded from ``list()``, ``next()`` and ``prev()``.
    local animation = tily.animation
    local effect = animation.register(nil, { "stars", "snow" })
 
-   tily.keymap.set("F5", function()
+   tily.keymap.set("default", "<F5>", function()
        local previous = animation.get()
        if previous == effect then return end
        animation.select(effect)
@@ -159,9 +159,9 @@ See :lua:class:`tily.ui.Canvas` for the available drawing functions.
 A focused animation receives keyboard input instead of the login screen
 and cannot be replaced. Press ``Esc`` to release non-exclusive focus.
 
-Normal focus requires a ``keymap``. Exclusive focus blocks global keybindings
-and the default ``Esc`` behaviour. It resumes a paused animation and prevents
-pausing. Without a keymap, it consumes all input.
+Normal focus requires a ``keymap``. Exclusive focus blocks the default
+``Esc`` behaviour. It resumes a paused animation and prevents pausing.
+Without a keymap, it consumes all input.
 
 Focus requests fail during authentication or while an exclusive keymap or
 animation has control. Focus cannot be changed during layout or drawing.
@@ -222,7 +222,7 @@ Call ``tily.ui.refresh_layout()`` when a callback changes a value used by
 .. code-block:: lua
 
    local visible = true
-   tily.keymap.set("F5", function()
+   tily.keymap.set("default", "<F5>", function()
        visible = not visible
        tily.ui.refresh_layout()
    end)
@@ -291,30 +291,6 @@ See :lua:class:`tily.ui.Canvas` for the available drawing functions.
 
 .. lua:autofunction:: tily.ui.set
 
-To display only the built-in login box without key hints:
-
-.. code-block:: lua
-
-   tily.ui.set({
-       tily.ui.builtin.login_box,
-   })
-
-To toggle between the current interface and the built-in login box with ``F5``:
-
-.. code-block:: lua
-
-   local previous
-
-   tily.keymap.set("F5", function()
-       if previous then
-           tily.ui.set(previous)
-           previous = nil
-       else
-           previous = tily.ui.get()
-           tily.ui.set({ tily.ui.builtin.login_box })
-       end
-   end)
-
 If a required login field is missing, Tily falls back to the built-in layout.
 
 You cannot call ``tily.ui.set()`` or ``tily.ui.add()`` from a component's
@@ -335,7 +311,7 @@ To focus the session selector using ``F5``:
 
 .. code-block:: lua
 
-   tily.keymap.set("F5", function()
+   tily.keymap.set("default", "<F5>", function()
        tily.ui.focus("session")
    end, { desc = "Select session" })
 
@@ -347,7 +323,7 @@ To hide the login screen using ``F6``:
 
 .. code-block:: lua
 
-   tily.keymap.set("F6", tily.ui.hide, { desc = "Hide login screen" })
+   tily.keymap.set("default", "<F6>", tily.ui.hide, { desc = "Hide login screen" })
 
 Press ``Esc`` to restore the login screen.
 
@@ -428,42 +404,6 @@ To display the login box without a border:
            draw_scene = box.draw_background,
            draw_foreground = box.draw_content,
        },
-       tily.ui.builtin.key_hints,
-   })
-
-tily.ui.builtin.key_hints
--------------------------
-
-The default login screen shows hints for function keys with a ``desc``.
-If you replace the layout with ``tily.ui.set()``, include
-``tily.ui.builtin.key_hints`` to display them.
-
-.. lua:autofunction:: tily.ui.builtin.key_hints.layout
-
-.. lua:autofunction:: tily.ui.builtin.key_hints.draw_foreground
-
-To toggle key hints with ``F1``:
-
-.. code-block:: lua
-
-   local hints = tily.ui.builtin.key_hints
-   local visible = true
-
-   tily.keymap.set("F1", function()
-       visible = not visible
-       tily.ui.refresh_layout()
-   end, { desc = "Toggle hints" })
-
-   tily.ui.set({
-       tily.ui.builtin.login_box,
-       {
-           layout = function(screen, state)
-               if visible then
-                   return hints.layout(screen, state)
-               end
-           end,
-           draw_foreground = hints.draw_foreground,
-       },
    })
 
 tily.ui.prompt
@@ -485,7 +425,7 @@ To toggle password visibility with ``F4``:
 
 .. code-block:: lua
 
-   tily.keymap.set("F4", tily.ui.prompt.toggle_mask, {
+   tily.keymap.set("default", "<F4>", tily.ui.prompt.toggle_mask, {
        desc = "Toggle mask",
    })
 

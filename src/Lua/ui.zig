@@ -12,7 +12,6 @@ const Scope = @import("Scope.zig");
 const stack = @import("stack.zig");
 const input = @import("ui/input.zig");
 const prompt = @import("ui/prompt.zig");
-pub const key_hints = @import("ui/key_hints.zig");
 const builtin_box = @import("ui/builtin_box.zig");
 pub const canvas = @import("ui/canvas.zig");
 const Lua = zlua.Lua;
@@ -211,7 +210,6 @@ pub const scope: Scope = .{
         .navigation = navigation_scope,
         .builtin = @as(Scope, .{ .scopes = Scope.named(.{
             .login_box = builtin_box.scope,
-            .key_hints = key_hints.scope,
         }) }),
     }),
 };
