@@ -25,8 +25,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libpam0g-dev scdoc gettext
 
-      - name: Build Tily
+      - name: Build Tily (embedded)
         run: zig build -Dman-pages=enabled
+
+      - name: Build Tily (zgsld)
+        run: zig build -Dbackend=zgsld
+
+      - name: Build Tily (greetd)
+        run: zig build -Dbackend=greetd
 
       - name: Check translations
         run: zig build install-translations

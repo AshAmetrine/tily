@@ -6,28 +6,14 @@ body:
   - type: textarea
     attributes:
       label: Description
-      description: Describe the bug and what you expected to happen.
+      description: Describe the bug, what you expected to happen and how to reproduce it.
     validations:
       required: true
 
   - type: textarea
     attributes:
-      label: Steps to reproduce
-    validations:
-      required: true
-
-  - type: textarea
-    attributes:
-      label: Tily version
-      description: Output of `tily --version`.
-    validations:
-      required: true
-
-  - type: input
-    attributes:
-      label: Operating system
-    validations:
-      required: true
+      label: Environment
+      description: Include your operating system and the output of `tily --version`.
 
   - type: textarea
     attributes:
