@@ -74,11 +74,15 @@ fn run(init: std.process.Init, comptime role: enum { daemon, greeter }) !void {
         return clap.helpToFile(init.io, .stderr(), clap.Help, &cli_params, .{});
     }
     if (res.args.version != 0) {
-        const x11 = if (build_options.x11_support) "yes" else "no";
-        const version = std.fmt.comptimePrint("tily {s}\nfeatures: x11={s}\n", .{
-            build_options.version,
-            x11,
-        });
+        const version = std.fmt.comptimePrint(
+            "tily {s}\nfeatures: backend={s}, truecolor={}, x11={}\n",
+            .{
+                build_options.version,
+                @tagName(build_options.backend),
+                build_options.truecolor_support,
+                build_options.x11_support,
+            },
+        );
         return std.Io.File.stderr().writeStreamingAll(init.io, version);
     }
 
