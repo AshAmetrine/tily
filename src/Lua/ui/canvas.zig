@@ -297,7 +297,6 @@ fn text(lua: *Lua, frame: *const Frame) !void {
     if (x >= bounds.width or y >= bounds.height) return;
     const attrs = colors(lua, 5, frame.terminal_color);
     const value = lua.checkString(4);
-    if (value.len >= terminal.print_buffer_size) return error.NoSpaceLeft;
     const line = try terminal.clipLine(value, bounds.width - x);
     try bounds.write(x, y, attrs, line.text);
 }

@@ -65,6 +65,25 @@ Register a DOOM-style fire animation.
     Colour palette used by the fire. Accepts ``"shaded"`` or ``"rgb"``.
     Defaults to ``"shaded"`` in 8-colour mode and ``"rgb"`` otherwise.
 
+tily.extras.key_hints
+---------------------
+
+Show keybindings with a ``desc`` from the active keymap.
+
+.. code-block:: lua
+
+   local hints = require("tily.extras.key_hints")
+   hints.setup()
+
+   tily.keymap.set({ "default", hints.mode }, "<F1>", hints.toggle, { desc = "Keybindings" })
+   tily.keymap.set("default", "<F2>", tily.animation.next, { desc = "Next animation" })
+
+Press ``F1`` to toggle the full list, ``Up`` and ``Down`` to scroll,
+and ``Esc`` to close it.
+
+``show_line``
+    Show key hints at the top of the screen. Defaults to ``true``.
+
 tily.extras.vi
 --------------
 
