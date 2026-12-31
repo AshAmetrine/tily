@@ -102,6 +102,8 @@ The preview simulates password authentication. The password is `tily`.
 
 Use `tily --preview-autologin` to preview a five-second autologin countdown.
 
+Preview supports live configuration reloading.
+
 ### Running Tily
 
 > [!NOTE]

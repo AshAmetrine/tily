@@ -17,7 +17,9 @@ const intl = if (builtin.os.tag == .linux) struct {
 } else c;
 
 pub fn init(
-    process: std.process.Init,
+    arena: *std.heap.ArenaAllocator,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
     prefix: []const u8,
     language: ?[:0]const u8,
 ) !?[:0]const u8 {
@@ -29,8 +31,8 @@ pub fn init(
     if (!builtin.target.isMuslLibC()) {
         if (intl.bind_textdomain_codeset(domain, "UTF-8") == null) return error.OutOfMemory;
         if (language) |name| {
-            if (isLanguageCode(name)) return initLanguage(process, name);
-            if (process.environ_map.contains("LANGUAGE")) {
+            if (isLanguageCode(name)) return initLanguage(arena, io, name);
+            if (env.contains("LANGUAGE")) {
                 if (c.setenv("LANGUAGE", "", 1) != 0) return error.LocaleSetupFailed;
             }
         }
@@ -41,8 +43,24 @@ pub fn init(
     return language;
 }
 
-fn initLanguage(process: std.process.Init, language: [:0]const u8) !?[:0]const u8 {
-    const allocator = process.arena.allocator();
+/// Undo the previous preview's gettext override before applying the next one.
+pub fn restoreLanguage(gpa: std.mem.Allocator, env: *const std.process.Environ.Map) !void {
+    if (builtin.target.isMuslLibC()) return;
+    if (env.get("LANGUAGE")) |original| {
+        const value = try gpa.dupeSentinel(u8, original, 0);
+        defer gpa.free(value);
+        if (c.setenv("LANGUAGE", value.ptr, 1) != 0) return error.LocaleSetupFailed;
+    } else if (c.unsetenv("LANGUAGE") != 0) {
+        return error.LocaleSetupFailed;
+    }
+}
+
+fn initLanguage(
+    arena: *std.heap.ArenaAllocator,
+    io: std.Io,
+    language: [:0]const u8,
+) !?[:0]const u8 {
+    const allocator = arena.allocator();
     const current = c.setlocale(c.LC_MESSAGES, "");
     const current_name = if (current == null) "" else std.mem.span(current);
     const base = localeLanguage(current_name);
@@ -52,7 +70,8 @@ fn initLanguage(process: std.process.Init, language: [:0]const u8) !?[:0]const u
         return try allocator.dupeSentinel(u8, current_name, 0);
     }
 
-    const locales = std.process.run(process.gpa, process.io, .{
+    const gpa = arena.child_allocator;
+    const locales = std.process.run(gpa, io, .{
         .argv = &.{ "locale", "-a" },
         .stdout_limit = .limited(128 * 1024),
         .stderr_limit = .limited(4096),
@@ -60,8 +79,8 @@ fn initLanguage(process: std.process.Init, language: [:0]const u8) !?[:0]const u
         error.OutOfMemory, error.Canceled => return err,
         else => return null,
     };
-    defer process.gpa.free(locales.stdout);
-    defer process.gpa.free(locales.stderr);
+    defer gpa.free(locales.stdout);
+    defer gpa.free(locales.stderr);
     if (locales.term != .exited or locales.term.exited != 0) return null;
 
     const pam_locale = if (findUtf8Locale(locales.stdout, language)) |name|
@@ -74,8 +93,8 @@ fn initLanguage(process: std.process.Init, language: [:0]const u8) !?[:0]const u
         if (pam_locale) |name| {
             _ = c.setlocale(c.LC_MESSAGES, name.ptr);
         } else if (findUtf8Locale(locales.stdout, null)) |name| {
-            const fallback = try process.gpa.dupeSentinel(u8, name, 0);
-            defer process.gpa.free(fallback);
+            const fallback = try gpa.dupeSentinel(u8, name, 0);
+            defer gpa.free(fallback);
             _ = c.setlocale(c.LC_MESSAGES, fallback.ptr);
         }
     }

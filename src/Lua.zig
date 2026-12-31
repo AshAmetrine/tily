@@ -12,6 +12,7 @@ const Greeter = @import("Greeter.zig");
 
 const Lua = @This();
 pub const Scope = @import("Lua/Scope.zig");
+pub const Watcher = @import("Lua/Watcher.zig");
 pub const animation = @import("Lua/animation.zig");
 pub const idle = @import("Lua/idle.zig");
 pub const keymap = @import("Lua/keymap.zig");
@@ -40,6 +41,7 @@ pub const Phase = union(enum) {
 };
 
 state: *zlua.Lua,
+watch: ?*Watcher = null,
 phase: Phase = .inactive,
 canvas_ref: ?i32 = null,
 
@@ -69,10 +71,23 @@ pub fn pushRef(self: *Lua, ref: i32) void {
 }
 
 pub fn call(self: *Lua, phase: Phase, args: zlua.Lua.ProtectedCallArgs) !void {
+    // Several callbacks can be due before control returns to the event loop.
+    if (self.hasPreviewError()) return error.CallbackFailed;
     const previous = self.phase;
     self.phase = phase;
     defer self.phase = previous;
     try self.state.protectedCall(args);
+}
+
+pub fn hasPreviewError(self: *const Lua) bool {
+    const watch = self.watch orelse return false;
+    return watch.message != null;
+}
+
+pub fn reportEventError(self: *Lua, comptime logger: type, name: []const u8, err: anyerror) void {
+    const message = self.state.toString(-1) catch @errorName(err);
+    if (self.watch) |watch| return watch.reportError("{s}: {s}", .{ name, message });
+    logger.err("{s}: {s}", .{ name, message });
 }
 
 /// Consumes the callback on top of the stack. Returns false on a Lua error.
@@ -81,7 +96,7 @@ pub fn callEvent(self: *Lua, event: Event, name: []const u8) bool {
     const top = lua.getTop() - 1;
     defer lua.setTop(top);
     self.call(.{ .event = event }, .{}) catch |err| {
-        log.err("{s}: {s}", .{ name, lua.toString(-1) catch @errorName(err) });
+        self.reportEventError(log, name, err);
         return false;
     };
     return true;
@@ -137,16 +152,8 @@ pub fn runInitFile(
     self: *Lua,
     io: std.Io,
     arena: std.mem.Allocator,
-    prefix: []const u8,
-    path_override: ?[]const u8,
-    validate: bool,
+    options: Greeter.Options,
 ) !Config {
-    const config_path = if (path_override) |path|
-        try arena.dupeSentinel(u8, path, 0)
-    else
-        null;
-    defer if (config_path) |p| arena.free(p);
-
     const lua = self.state;
     var startup: Startup = .{ .allocator = arena };
     self.phase = .{ .startup = &startup };
@@ -154,20 +161,29 @@ pub fn runInitFile(
 
     const top = lua.getTop();
     defer lua.setTop(top);
-    const path = config_path orelse "/etc/tily/init.lua";
-    try setModulePath(lua, arena, prefix, path);
-    lua.doFile(path) catch |err| load: {
+    const path = if (options.path) |override|
+        try arena.dupeSentinel(u8, override, 0)
+    else
+        "/etc/tily/init.lua";
+    try setModulePath(lua, arena, options.prefix, path);
+    self.watch = options.watch;
+    if (self.watch) |watch| try watch.install(lua, path);
+    lua.doFile(path) catch |err| {
         const message = lua.toString(-1) catch @errorName(err);
-        if (err == error.LuaFile and config_path == null) {
+        if (err == error.LuaFile and options.path == null) {
             std.Io.Dir.accessAbsolute(io, path, .{}) catch |access_err| {
                 if (access_err == error.FileNotFound) return .{};
             };
-            if (!validate) {
+            if (!options.validate and self.watch == null) {
                 log.warn("{s}", .{message});
-                break :load;
+                return startup.config;
             }
         }
-        log.err("{s}", .{message});
+        if (self.watch) |watch| {
+            watch.reportError("{s}", .{message});
+        } else {
+            log.err("{s}", .{message});
+        }
         return err;
     };
     return startup.config;

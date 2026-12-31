@@ -16,7 +16,6 @@ greeter: *Greeter,
 login: *Login,
 anim: *Animation,
 renderer: Renderer,
-preview: bool,
 state_dir: ?std.Io.Dir,
 next_poll_ms: i64,
 vt: ?struct { fd: std.posix.fd_t, number: u8 },
@@ -26,10 +25,11 @@ buffered_event: ?tb.Event = null,
 pub fn run(self: *EventLoop) !void {
     const greeter = self.greeter;
     const login = self.login;
+    const watch = greeter.lua.watch;
     greeter.login = login;
     defer greeter.login = null;
 
-    while (true) {
+    while (!greeter.lua.hasPreviewError()) {
         const update = try login.update(time.nowMs(login.io));
         if (update != .unchanged) greeter.ui.invalidate(.layout);
 
@@ -40,6 +40,7 @@ pub fn run(self: *EventLoop) !void {
             .auth_failed => notify_failure = greeter.hooks.reject(),
             .authenticated => {
                 if (!Hooks.authenticate(greeter, self.anim)) try login.startSession();
+                if (greeter.lua.hasPreviewError()) return;
             },
             .accepted => |selection| {
                 if (selection) |ids| self.saveSelection(ids.user, ids.session);
@@ -49,8 +50,10 @@ pub fn run(self: *EventLoop) !void {
 
         try self.pollSessionHook();
         if (!greeter.allowsAnimationFocus()) greeter.setAnimationFocus(null);
-        try self.poll();
-        try self.render(notify_failure);
+        if (try self.poll()) return;
+        const drawn = try self.render(notify_failure);
+        if (greeter.lua.hasPreviewError()) return;
+        if (drawn and self.vt_active) try tb.present();
 
         if (notify_failure) {
             try Hooks.notifyFailure(greeter, self.anim);
@@ -60,7 +63,7 @@ pub fn run(self: *EventLoop) !void {
         if (greeter.hooks.hasAction()) continue;
 
         const event = try self.wait() orelse continue;
-        if (self.preview and event == .key and event.key.matches('c', .{ .ctrl = true })) return;
+        if (watch != null and event == .key and event.key.matches('c', .{ .ctrl = true })) return;
         try self.handleEvent(event);
     }
 }
@@ -84,12 +87,13 @@ fn pollSessionHook(self: *EventLoop) !void {
     self.greeter.ui.invalidate(.layout);
 }
 
-fn poll(self: *EventLoop) !void {
+fn poll(self: *EventLoop) !bool {
     const greeter = self.greeter;
     greeter.timers.poll(greeter, self.anim);
+    if (greeter.lua.hasPreviewError()) return true;
     const now_ms = time.nowMs(greeter.io);
     if (now_ms < self.next_poll_ms) {
-        if (!self.vt_active or !greeter.idle.isDue(now_ms)) return;
+        if (!self.vt_active or !greeter.idle.isDue(now_ms)) return false;
     }
 
     greeter.commands.poll() catch |err| {
@@ -107,24 +111,25 @@ fn poll(self: *EventLoop) !void {
     }
     self.next_poll_ms = now_ms + 100;
     if (self.vt_active) Idle.poll(greeter, self.anim, now_ms);
+    const watch = greeter.lua.watch orelse return false;
+    return watch.message != null or watch.poll();
 }
 
 fn shouldRender(self: *const EventLoop) bool {
     return self.login.state != .starting or self.greeter.hooks.session_hook == null;
 }
 
-fn render(self: *EventLoop, failure_pending: bool) !void {
-    if (!self.shouldRender()) return;
+fn render(self: *EventLoop, failure_pending: bool) !bool {
+    if (!self.shouldRender()) return false;
     // Failure hooks can snapshot the back buffer even on an inactive VT.
-    if (!self.vt_active and !failure_pending) return;
+    if (!self.vt_active and !failure_pending) return false;
     const greeter = self.greeter;
-    const drawn = try self.renderer.render(
+    return self.renderer.render(
         greeter,
         self.anim,
         time.nowMs(greeter.io),
         self.vt_active,
     );
-    if (drawn and self.vt_active) try tb.present();
 }
 
 fn wait(self: *EventLoop) !?tb.Event {

@@ -102,7 +102,7 @@ pub const State = struct {
         lua.pushValue(top + 1);
         lua.pushClosure(zlua.wrap(snapshot), 1);
         greeter.lua.call(.{ .event = .{ .animation = animation } }, .{ .args = 2 }) catch |err| {
-            log.err("on_failure: {s}", .{lua.toString(-1) catch @errorName(err)});
+            greeter.lua.reportEventError(log, "on_failure", err);
             fields.setFocus(focus);
             fields.selectKeymap(keymap);
             return presentation.restore(greeter, animation);
@@ -128,7 +128,7 @@ pub const State = struct {
             lua.pushClosure(resolve(action), 2);
         }
         greeter.lua.call(.{ .event = .{ .animation = animation } }, .{ .args = 2 }) catch |err| {
-            log.err("before_session: {s}", .{lua.toString(-1) catch @errorName(err)});
+            greeter.lua.reportEventError(log, "before_session", err);
             _ = state.cancel();
         };
         return true;

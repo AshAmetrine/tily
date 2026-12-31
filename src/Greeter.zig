@@ -11,6 +11,7 @@ const Greeter = @This();
 pub const Commands = @import("Greeter/Commands.zig");
 pub const EventLoop = @import("Greeter/EventLoop.zig");
 
+arena: std.heap.ArenaAllocator,
 lua: Lua,
 io: std.Io,
 terminal_color: terminal.Color = .{},
@@ -24,22 +25,26 @@ hooks: Lua.login.State = .{},
 commands: Commands,
 ui: Ui,
 
+pub const PreviewMode = enum { password, autologin };
+
 pub const Options = struct {
-    dry_run: bool = false,
+    prefix: []const u8,
+    path: ?[]const u8,
+    validate: bool,
+    preview_mode: ?PreviewMode,
+    default_session: ?[]const u8,
+    watch: ?*Lua.Watcher = null,
 };
 
-pub fn init(
-    allocator: std.mem.Allocator,
-    io: std.Io,
-    options: Options,
-) !Greeter {
+pub fn init(allocator: std.mem.Allocator, io: std.Io) !Greeter {
     var lua = try Lua.init(allocator);
     errdefer lua.deinit();
 
     return .{
+        .arena = .init(allocator),
         .lua = lua,
         .io = io,
-        .commands = .{ .allocator = allocator, .io = io, .dry_run = options.dry_run },
+        .commands = .{ .allocator = allocator, .io = io },
         .battery = .init(allocator),
         .animations = .{ .io = io },
         .ui = try .init(allocator, lua.state),
@@ -56,19 +61,16 @@ pub fn deinit(self: *Greeter) void {
     self.timers.deinit();
     self.battery.deinit();
     self.commands.deinit();
+    self.arena.deinit();
 }
 
-/// Keep the greeter and configuration arena alive until deinit.
-pub fn loadConfig(
-    self: *Greeter,
-    arena: std.mem.Allocator,
-    prefix: []const u8,
-    path: ?[]const u8,
-    validate: bool,
-) !Config {
+/// Keep the greeter at a stable address until deinit.
+pub fn loadConfig(self: *Greeter, options: Options) !Config {
+    self.commands.dry_run = options.validate;
+    const arena = self.arena.allocator();
     self.lua.install(self);
     try self.animations.registerBuiltins(self.lua.state, arena);
-    return self.lua.runInitFile(self.io, arena, prefix, path, validate);
+    return self.lua.runInitFile(self.io, arena, options);
 }
 
 pub fn dispatchKey(

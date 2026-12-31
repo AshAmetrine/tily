@@ -1,5 +1,6 @@
 const std = @import("std");
 const tb = @import("termbox2");
+const terminal = @import("../terminal.zig");
 const build_options = @import("build_options");
 const Config = @import("../Config.zig");
 
@@ -38,7 +39,7 @@ pub fn init(mode: *const Config.ColorMode) error{UnsupportedColorMode}!TerminalC
 }
 
 pub fn apply(self: *const TerminalColor) !void {
-    return tb.OutputMode.set(switch (self.mode) {
+    return terminal.setOutputMode(switch (self.mode) {
         .@"8" => .normal,
         .@"256" => .m256,
         .truecolor => if (build_options.truecolor_support) .truecolor else unreachable,

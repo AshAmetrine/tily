@@ -309,9 +309,12 @@ pub const Component = struct {
             self.greeter.lua.state.toString(-1) catch @errorName(err)
         else
             @errorName(err);
-        std.log.scoped(.lua_ui).err("component {d} {s}: {s}; using built-in layout", .{
-            self.number, callback, message,
-        });
+        const args = .{ self.number, callback, message };
+        if (self.greeter.lua.watch) |watch| {
+            watch.reportError("component {d} {s}: {s}", args);
+        } else {
+            std.log.scoped(.lua_ui).err("component {d} {s}: {s}; using built-in layout", args);
+        }
         self.greeter.callbackFailed();
         return error.ComponentFailed;
     }

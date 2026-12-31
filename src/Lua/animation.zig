@@ -414,9 +414,12 @@ pub const State = struct {
         };
         greeter.lua.call(phase, .{ .args = 2 }) catch |err| {
             const message = lua.toString(-1) catch @errorName(err);
-            log.err("{s}.{s}: {s}; disabling animations", .{
-                member.handle.name orelse "<anonymous>", @tagName(method), message,
-            });
+            const args = .{ member.handle.name orelse "<anonymous>", @tagName(method), message };
+            if (greeter.lua.watch) |watch| {
+                watch.reportError("{s}.{s}: {s}", args);
+            } else {
+                log.err("{s}.{s}: {s}; disabling animations", args);
+            }
             greeter.callbackFailed();
             self.setSelection(null);
             return false;

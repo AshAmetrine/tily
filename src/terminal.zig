@@ -7,6 +7,13 @@ pub const Attributes = tb.Attributes;
 
 pub const print_buffer_size = 4096;
 
+pub fn setOutputMode(mode: tb.OutputMode) !void {
+    if (try tb.OutputMode.get() == mode) return;
+    try tb.OutputMode.set(mode);
+    // The same colour value can mean different colours in different modes.
+    try tb.invalidate();
+}
+
 pub fn isControl(codepoint: u21) bool {
     return codepoint < ' ' or (codepoint >= 0x7f and codepoint <= 0x9f);
 }

@@ -45,9 +45,8 @@ const cli_params = clap.parseParamsComptime(
     cli_params_text ++ if (build_options.backend == .embedded) daemon_params else "",
 );
 const CliResult = clap.Result(clap.Help, &cli_params, clap.parsers.default);
-const PreviewMode = enum { password, autologin };
 
-fn previewMode(res: *const CliResult) ?PreviewMode {
+fn previewMode(res: *const CliResult) ?Greeter.PreviewMode {
     if (res.args.@"preview-autologin" != 0) return .autologin;
     return if (res.args.preview != 0) .password else null;
 }
@@ -167,21 +166,42 @@ fn validateDaemon(config: zgsld.embedded.Config) !void {
     }
 }
 
-fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?PreviewMode) !void {
-    const validate = res.args.validate != 0;
-    const preview = preview_mode != null;
-    const arena = init.arena.allocator();
-
-    var greeter = try Greeter.init(init.gpa, init.io, .{ .dry_run = validate });
-    defer greeter.deinit();
-
+fn runGreeter(init: std.process.Init, res: *const CliResult, mode: ?Greeter.PreviewMode) !void {
     var bin_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     const bin_len = try std.process.executableDirPath(init.io, &bin_buffer);
     const prefix = std.Io.Dir.path.dirname(bin_buffer[0..bin_len]) orelse
         return error.InvalidInstallPath;
-    const config = try greeter.loadConfig(arena, prefix, res.args.config, validate);
-    if (validate) return;
-    const pam_locale = try locale.init(init, prefix, config.language);
+
+    const options: Greeter.Options = .{
+        .prefix = prefix,
+        .path = res.args.config,
+        .validate = res.args.validate != 0,
+        .preview_mode = mode,
+        .default_session = res.args.@"default-session",
+    };
+    if (!options.validate) try tb.init();
+    defer if (!options.validate) tb.shutdown() catch {};
+
+    if (mode != null) return @import("preview.zig").run(init, options);
+    return runLogin(init, options);
+}
+
+pub fn runLogin(init: std.process.Init, options: Greeter.Options) !void {
+    var greeter = try Greeter.init(init.gpa, init.io);
+    defer greeter.deinit();
+    const config = try greeter.loadConfig(options);
+    if (options.validate) return;
+
+    const preview = options.preview_mode != null;
+    const arena = greeter.arena.allocator();
+    const env = init.environ_map;
+    const pam_locale = try locale.init(
+        &greeter.arena,
+        init.io,
+        env,
+        options.prefix,
+        config.language,
+    );
 
     const preview_password = "tily";
     const preview_prompt = if (preview) locale.gettext("Password: ") else "";
@@ -204,7 +224,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
             .desktop_sessions = &.{
                 .{ .id = "wayland", .name = "Niri", .kind = .wayland },
             },
-            .autologin = if (preview_mode == .autologin) .{
+            .autologin = if (options.preview_mode == .autologin) .{
                 .user = "alice",
                 .session = .{ .desktop = "wayland" },
                 .timeout_seconds = 5,
@@ -238,8 +258,6 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
     else
         .{};
 
-    try tb.init();
-    defer tb.shutdown() catch {};
     try greeter.terminal_color.apply();
 
     const screen: Rect = .{ .x = 0, .y = 0, .width = try tb.width(), .height = try tb.height() };
@@ -248,7 +266,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
     init.io.random(std.mem.asBytes(&seed));
     var rng = std.Random.DefaultPrng.init(seed);
     const random = rng.random();
-    const term = init.environ_map.get("TERM") orelse "";
+    const term = env.get("TERM") orelse "";
     var anim = Animation.init(init.gpa, screen, random, .{
         // The Linux console replaces dim foreground colours with grey.
         .dim_colors = !std.mem.eql(u8, term, "linux"),
@@ -268,7 +286,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
     var response_buffer: [Fields.response_capacity]u8 = undefined;
     var fields = Fields.init(init.gpa, &response_buffer, .{
         .username_mode = config.username.mode,
-        .default_session = res.args.@"default-session",
+        .default_session = options.default_session,
     });
     defer fields.deinit();
     fields.cache = cache;
@@ -287,7 +305,7 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
         });
     }
     if (config.username.mode == .picker) accounts = try loadUsers(init.io, &fields, preview);
-    sessions = try loadSessions(init, &fields, connection, &config);
+    sessions = try loadSessions(arena, init.io, env, &fields, connection, &config);
     try fields.restoreLastLogin();
 
     var incoming: Login.EventBuffer = undefined;
@@ -310,16 +328,16 @@ fn runGreeter(init: std.process.Init, res: *const CliResult, preview_mode: ?Prev
         .login = &login,
         .anim = &anim,
         .renderer = .init(config.animation, start_ms),
-        .preview = preview,
         .state_dir = state_dir,
         .next_poll_ms = start_ms,
         .vt = detect: {
             const fds = tb.getFDs() catch break :detect null;
-            const number = zgsld.vt.current(fds.tty_fd, init.environ_map) catch break :detect null;
+            const number = zgsld.vt.current(fds.tty_fd, env) catch break :detect null;
             break :detect .{ .fd = fds.tty_fd, .number = number };
         },
     };
     try event_loop.run();
+    if (preview and config.language != null) try locale.restoreLanguage(init.gpa, env);
 }
 
 fn loadUsers(io: std.Io, fields: *Fields, preview: bool) !?zgsld.users.UserList {
@@ -356,19 +374,20 @@ fn loadUsers(io: std.Io, fields: *Fields, preview: bool) !?zgsld.users.UserList 
 }
 
 fn loadSessions(
-    init: std.process.Init,
+    arena: std.mem.Allocator,
+    io: std.Io,
+    env: *const std.process.Environ.Map,
     fields: *Fields,
     connection: *zgsld.ipc.Connection,
     config: *const GreeterConfig,
 ) !?zgsld.ipc.SessionList {
     const allocator = fields.allocator;
-    const arena = init.arena.allocator();
-    const result = connection.listSessions(init.io, allocator);
+    const result = connection.listSessions(io, allocator);
     var sessions: ?zgsld.ipc.SessionList = result catch |err| switch (err) {
         error.DesktopSessionsUnsupported => blk: {
             if (connection.capabilities.custom_sessions == null) return null;
 
-            const desktop_sessions = try desktop.listSessions(arena, init.io, init.environ_map);
+            const desktop_sessions = try desktop.listSessions(arena, io, env);
             for (desktop_sessions) |session| {
                 try fields.sessions.append(allocator, .fromEntry(session));
             }
